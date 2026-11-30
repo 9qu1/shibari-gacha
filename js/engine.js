@@ -3,7 +3,7 @@
 // ゲームごとのちがいは games/<id>.js のデータだけ。ここはどのゲームでも同じ。
 // rng は () => 0以上1未満 の関数（テストでは種つきの乱数を渡す）。
 
-import { COMMON } from "./common.js?v=9f1239e";
+import { COMMON } from "./common.js?v=34fe746";
 
 export const LEVELS = [
   { lv: 1, label: "ゆるめ" },
@@ -127,14 +127,15 @@ export function defaultOff(def) {
   return ids;
 }
 
-/** 罰ゲームの条件（共通＋ゲームだけのもの） */
+/** 罰ゲームの「だれがやるか」（共通＋ゲームだけのもの。game.commonConditions: false ならゲームのものだけ） */
 export function condDef(game) {
-  return { groups: [{ id: "cond", label: "条件", items: [...COMMON.conditions, ...(game.conditions || [])] }] };
+  const common = game.commonConditions === false ? [] : COMMON.conditions;
+  return { groups: [{ id: "cond", label: "だれがやる", items: [...common, ...(game.conditions || [])] }] };
 }
 
-/** 罰ゲーム（強さごとの束） */
+/** 罰ゲーム（強さごとの束）。1人ずつのゲーム（game.teams: false）ではチームのゲームだけのものを外す */
 export function penDef(game) {
-  const all = [...COMMON.penalties, ...(game.penalties || [])];
+  const all = [...COMMON.penalties.filter(p => !(p.teamGame && game.teams === false)), ...(game.penalties || [])];
   return {
     groups: PEN_LEVELS.map(L => ({ id: "lv" + L.lv, label: L.label, items: all.filter(p => p.lv === L.lv) })).filter(g => g.items.length),
   };
@@ -405,6 +406,7 @@ export function defaultSettings(game) {
       on: true,
       cond: { off: [], extra: [] },
       list: { off: [], extra: [], lvOff: [], noReal: false }, // noReal = リアル系（real: true）は出さない
+      pick: { cond: "", pen: "" }, // 自分で選んだ「だれが」「なにを」の id（"" = ガチャで引く）
     },
   };
 }
@@ -639,19 +641,59 @@ function drawCustomInto(res, game, S, rng, lvs) {
   if (!any) note(res, "引く項目がありません。カスタム縛りで項目をオンにしてください");
 }
 
-/** 罰ゲームを引く（prev があれば、なるべく前とちがうものに） */
-export function drawPenalty(game, cfg, rng, prev = null) {
-  const conds = candidates(condDef(game), cfg.cond, "マイ条件");
+/**
+ * 「だれがやるか」を結果の文にする。罰ゲームは負けた側がやる。
+ * ctx.teams: チームに分けている / ctx.solo: 1人。game.condPrefix: false のゲーム（麻雀など）は書いたまま
+ */
+export function condText(game, c, ctx = {}) {
+  if (game.condPrefix === false) return c.t;
+  if (ctx.solo) return "負けたら";
+  if (c.all) return ctx.teams ? "負けたチーム全員" : "負けたら全員";
+  return ctx.teams ? `負けたチームで、${c.t}` : `負けたら、${c.t}`;
+}
+
+/** 罰ゲームの欄で「自分で選ぶ」にした候補（外したものでも選べる・なければ null） */
+export function findPick(def, cfg, mineLabel, id) {
+  if (!id) return null;
+  for (const g of groupsOf(def, cfg, mineLabel)) for (const it of g.items) if (it.id === id) return { ...it, g: g.id };
+  return null;
+}
+
+/** w（出やすさ）を見て1つえらぶ */
+function pickW(list, rng) {
+  const ws = list.map(x => (Number.isFinite(x.w) && x.w > 0 ? x.w : 1));
+  let r = rng() * ws.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < list.length; i++) if ((r -= ws[i]) < 0) return list[i];
+  return list[list.length - 1];
+}
+
+/**
+ * 罰ゲームを引く（prev があれば、なるべく前とちがうものに）。
+ * cfg.pick.cond / cfg.pick.pen に id があれば、そこは「自分で選んだもの」で固定（ガチャで引かない）
+ */
+export function drawPenalty(game, cfg, rng, prev = null, ctx = {}) {
+  const pick = cfg.pick || {};
+  const fixedCond = findPick(condDef(game), cfg.cond, "マイ条件", pick.cond);
+  const fixedPen = findPick(penDef(game), cfg.list, "マイ罰ゲーム", pick.pen);
+  const conds = candidates(condDef(game), cfg.cond, "マイ条件").map(c => ({ ...c, t: condText(game, c, ctx) }));
   const pens = candidates(penDef(game), cfg.list, "マイ罰ゲーム");
-  if (!pens.length) return { empty: true };
+  if (!pens.length && !fixedPen) return { empty: true };
   const notPrev = (list, t) => {
     const l = list.filter(x => x.t !== t);
     return l.length ? l : list;
   };
-  const cond = conds.length ? pickOne(notPrev(conds, prev?.cond?.t), rng) : { t: "負けたら" };
-  const pen = pickOne(notPrev(pens, prev?.pen?.t), rng);
-  return { cond: slim(cond), pen: slim(pen) };
+  let cond;
+  if (fixedCond) cond = { ...fixedCond, t: condText(game, fixedCond, ctx) };
+  else if (conds.length) cond = pickW(notPrev(conds, prev?.cond?.t), rng);
+  else cond = { t: condText(game, { t: "全員", all: true }, ctx), all: true };
+  const pen = fixedPen || pickOne(notPrev(pens, prev?.pen?.t), rng);
+  const out = { cond: slim(cond), pen: slim(pen) };
+  if (cond.all) out.cond.all = true;
+  return out;
 }
+
+/** 結果の形から、罰ゲームの文を作るときの ctx */
+export const penCtx = res => ({ teams: !!res.teams, solo: res.players.length === 1 });
 
 /**
  * 設定 S で1回引く。
@@ -676,7 +718,7 @@ export function drawAll(game, S, players, rng, mode = S.mode) {
   if (mode === "classic") drawClassicInto(res, game, S, rng, lvs);
   else if (mode === "custom") drawCustomInto(res, game, S, rng, lvs);
   if (mode === "penalty" || (mode !== "teams" && S.pen.on)) {
-    const p = drawPenalty(game, S.pen, rng);
+    const p = drawPenalty(game, S.pen, rng, null, penCtx(res));
     if (p.empty) note(res, "罰ゲームの候補が0です");
     else res.pen = p;
   }
@@ -770,7 +812,7 @@ export function rerollRow(game, S, res, p, r, rng) {
 }
 
 export function rerollPenalty(game, S, res, rng) {
-  const p = drawPenalty(game, S.pen, rng, res.pen);
+  const p = drawPenalty(game, S.pen, rng, res.pen, penCtx(res));
   if (p.empty) return false;
   res.pen = p;
   return true;
@@ -912,6 +954,7 @@ export function cleanResult(r) {
     const pen = cleanItem(r.pen.pen);
     if (pen) {
       out.pen = { cond: cond || { t: "負けたら" }, pen };
+      if (r.pen.cond && r.pen.cond.all === true) out.pen.cond.all = true;
       const who = str(r.pen.who, 20);
       if (who) out.pen.who = who;
     }

@@ -1056,3 +1056,274 @@ body.guest { padding-bottom: 24px; }
 .check.pen-real input { flex: none; margin: 1px 0 0; }
 .check.pen-real small { display: block; margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--sub); }
 .chip.real::after { content: "リアル"; display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line2); font-size: 10px; font-weight: 900; color: var(--sub); vertical-align: 1px; }
+
+/* ── ガチャの演出（js/gacha.js）: ハンドルを回す → カプセルが出る → パカッと開く。機械もカプセルも CSS で描く ── */
+.gacha {
+  --g-dur: 2.3s; /* gacha.js の GACHA_MS と同じ */
+  --cap: var(--accent);
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(420px 320px at 50% 46%, color-mix(in srgb, var(--cap) 22%, transparent), transparent 70%),
+    rgba(5, 7, 10, 0.94);
+  cursor: pointer;
+  transition: opacity 0.18s ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+.gacha.is-pen { --cap: #ff3b3b; }
+.gacha.g-out { opacity: 0; pointer-events: none; }
+.g-stage { position: relative; width: 260px; height: 340px; animation: g-shake var(--g-dur) linear both; }
+.g-machine {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  width: 200px;
+  margin-left: -100px;
+  animation: g-machine var(--g-dur) ease-out both;
+}
+.g-globe {
+  position: relative;
+  width: 180px;
+  height: 180px;
+  margin: 0 auto;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 3px solid rgba(255, 255, 255, 0.38);
+  background: radial-gradient(circle at 50% 55%, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02) 70%);
+  box-shadow: inset 0 -14px 30px rgba(0, 0, 0, 0.45), 0 0 46px color-mix(in srgb, var(--cap) 30%, transparent);
+}
+.g-shine {
+  position: absolute;
+  left: 22px;
+  top: 16px;
+  width: 64px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+  transform: rotate(-28deg);
+  filter: blur(1px);
+}
+.g-ball {
+  --c: var(--cap);
+  position: absolute;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, var(--c) 0 50%, #f3f4f6 50% 100%);
+  box-shadow: inset -5px -7px 10px rgba(0, 0, 0, 0.28), inset 4px 4px 8px rgba(255, 255, 255, 0.35);
+  transform: rotate(var(--r, 0deg));
+  animation: g-jiggle 0.14s ease-in-out 0.25s 6 alternate;
+}
+.g-b0 { left: 6px; top: 118px; --r: -20deg; }
+.g-b1 { left: 48px; top: 124px; --c: #ff5fa2; --r: 15deg; }
+.g-b2 { left: 90px; top: 124px; --c: #4cc9f0; --r: -8deg; }
+.g-b3 { left: 128px; top: 112px; --c: #ffd166; --r: 30deg; }
+.g-b4 { left: 24px; top: 78px; --c: #9b5de5; --r: 40deg; }
+.g-b5 { left: 68px; top: 84px; --r: -35deg; }
+.g-b6 { left: 110px; top: 72px; --c: #06d6a0; --r: 12deg; }
+.g-b7 { left: 46px; top: 40px; --c: #ff8c42; --r: -18deg; }
+.g-b8 { left: 92px; top: 34px; --c: #f8f9fa; --r: 22deg; }
+.g-body {
+  position: relative;
+  width: 200px;
+  height: 120px;
+  margin-top: -14px;
+  border-radius: 18px 18px 14px 14px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--cap) 88%, white), color-mix(in srgb, var(--cap) 62%, black));
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.35), inset 0 -6px 0 rgba(0, 0, 0, 0.18), 0 14px 30px rgba(0, 0, 0, 0.45);
+}
+.g-knob {
+  position: absolute;
+  left: 50%;
+  top: 20px;
+  width: 56px;
+  height: 56px;
+  margin-left: -28px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #ffffff, #d9dde5 60%, #9aa3b2);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+  animation: g-turn var(--g-dur) linear both;
+}
+.g-grip { position: absolute; left: 50%; top: 50%; width: 44px; height: 12px; margin: -6px 0 0 -22px; border-radius: 6px; background: #2a2f3a; }
+.g-slot {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  width: 64px;
+  height: 30px;
+  margin-left: -32px;
+  border-radius: 12px 12px 6px 6px;
+  background: #0b0d12;
+  box-shadow: inset 0 6px 10px rgba(0, 0, 0, 0.8);
+}
+.g-foot { width: 224px; height: 16px; margin: -2px 0 0 -12px; border-radius: 8px; background: color-mix(in srgb, var(--cap) 45%, black); }
+.g-cap {
+  position: absolute;
+  left: 50%;
+  top: 150px;
+  width: 72px;
+  height: 72px;
+  margin: -36px 0 0 -36px;
+  animation: g-cap var(--g-dur) linear both;
+}
+.g-top,
+.g-bot { position: absolute; left: 0; right: 0; height: 50%; }
+.g-top {
+  top: 0;
+  border-radius: 36px 36px 0 0;
+  background: radial-gradient(circle at 34% 30%, rgba(255, 255, 255, 0.75), transparent 38%), var(--cap);
+  border-bottom: 2px solid rgba(0, 0, 0, 0.25);
+  animation: g-top var(--g-dur) ease-out both;
+}
+.g-bot {
+  bottom: 0;
+  border-radius: 0 0 36px 36px;
+  background: linear-gradient(180deg, #fafafa, #c9ced8);
+  animation: g-bot var(--g-dur) ease-out both;
+}
+.g-flash {
+  position: absolute;
+  left: 50%;
+  top: 150px;
+  width: 120px;
+  height: 120px;
+  margin: -60px 0 0 -60px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 22%, color-mix(in srgb, var(--cap) 70%, white) 42%, transparent 70%);
+  animation: g-flash var(--g-dur) ease-out both;
+}
+.g-spark {
+  position: absolute;
+  left: 50%;
+  top: 150px;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--cap);
+  animation: g-spark var(--g-dur) ease-out both;
+}
+.g-spark:nth-child(odd) { background: #fff; width: 8px; height: 8px; }
+.g-sfx {
+  position: absolute;
+  font-size: 26px;
+  font-weight: 900;
+  color: #fff;
+  letter-spacing: 0.04em;
+  text-shadow: 2px 2px 0 color-mix(in srgb, var(--cap) 80%, black), 0 0 18px color-mix(in srgb, var(--cap) 60%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.g-sfx1 { left: -6px; top: 188px; animation: g-sfx1 var(--g-dur) linear both; }
+.g-sfx2 { right: -14px; top: 170px; animation: g-sfx2 var(--g-dur) linear both; }
+.g-pop { left: 0; right: 0; top: 44px; text-align: center; font-size: 34px; animation: g-pop var(--g-dur) ease-out both; }
+.g-skip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--sub);
+}
+@keyframes g-machine {
+  0% { opacity: 0; transform: scale(0.86) translateY(10px); }
+  8% { opacity: 1; transform: none; }
+  55% { opacity: 1; transform: none; }
+  68%, 100% { opacity: 0.14; transform: translateY(16px) scale(0.94); }
+}
+@keyframes g-turn {
+  0%, 10% { transform: rotate(0deg); }
+  18% { transform: rotate(120deg); }
+  30% { transform: rotate(400deg); }
+  38%, 100% { transform: rotate(540deg); }
+}
+@keyframes g-jiggle {
+  from { transform: rotate(var(--r, 0deg)) translate(0, 0); }
+  to { transform: rotate(calc(var(--r, 0deg) + 14deg)) translate(3px, -5px); }
+}
+@keyframes g-cap {
+  0%, 38% { opacity: 0; transform: translateY(117px) scale(0.38); }
+  40% { opacity: 1; transform: translateY(117px) scale(0.38); }
+  47% { transform: translateY(152px) scale(0.42); }
+  51% { transform: translateY(138px) scale(0.42); }
+  54% { transform: translateY(152px) scale(0.42); }
+  70% { opacity: 1; transform: translateY(0) scale(1.5) rotate(0deg); }
+  74% { transform: scale(1.5) rotate(-12deg); }
+  78% { transform: scale(1.5) rotate(10deg); }
+  82% { transform: scale(1.55) rotate(-8deg); }
+  86%, 100% { opacity: 1; transform: scale(1.6) rotate(0deg); }
+}
+@keyframes g-top {
+  0%, 86% { transform: none; opacity: 1; }
+  92% { transform: translate(-6px, -24px) rotate(-26deg); opacity: 1; }
+  100% { transform: translate(-30px, -78px) rotate(-55deg); opacity: 0; }
+}
+@keyframes g-bot {
+  0%, 86% { transform: none; opacity: 1; }
+  92% { transform: translate(4px, 16px) rotate(14deg); opacity: 1; }
+  100% { transform: translate(24px, 66px) rotate(35deg); opacity: 0; }
+}
+@keyframes g-flash {
+  0%, 86% { opacity: 0; transform: scale(0); }
+  89% { opacity: 1; transform: scale(0.7); }
+  100% { opacity: 0; transform: scale(3.4); }
+}
+@keyframes g-spark {
+  0%, 87% { opacity: 0; transform: rotate(var(--a)) translateY(0); }
+  89% { opacity: 1; transform: rotate(var(--a)) translateY(-20px); }
+  100% { opacity: 0; transform: rotate(var(--a)) translateY(-135px) scale(0.5); }
+}
+@keyframes g-sfx1 {
+  0%, 12% { opacity: 0; transform: rotate(-12deg) scale(0.6); }
+  16% { opacity: 1; transform: rotate(-12deg) scale(1.1); }
+  26% { opacity: 1; transform: rotate(-12deg) scale(1); }
+  30%, 100% { opacity: 0; transform: rotate(-12deg) scale(1); }
+}
+@keyframes g-sfx2 {
+  0%, 27% { opacity: 0; transform: rotate(10deg) scale(0.6); }
+  31% { opacity: 1; transform: rotate(10deg) scale(1.15); }
+  40% { opacity: 1; transform: rotate(10deg) scale(1); }
+  45%, 100% { opacity: 0; transform: rotate(10deg) scale(1); }
+}
+@keyframes g-pop {
+  0%, 87% { opacity: 0; transform: scale(0.4); }
+  91% { opacity: 1; transform: scale(1.2); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes g-shake {
+  0%, 86% { transform: none; }
+  88% { transform: translate(-4px, 2px); }
+  90% { transform: translate(4px, -2px); }
+  92% { transform: translate(-2px, 1px); }
+  94%, 100% { transform: none; }
+}
+/* 演出のあいだ、結果はかくしておく（演出が終わったら出る） */
+.sheet.g-wait { visibility: hidden; }
+
+/* ── 罰ゲームを自分で選ぶ ── */
+.pen-who { margin: 2px 0 10px; }
+.pen-pick { display: grid; gap: 10px; margin-bottom: 12px; }
+.pen-pick-sel {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line2);
+  background: var(--surface2);
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+}
+.pen-pick-sel.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.field .pen-pick-sel { max-width: none; }
+.sheet.g-show { animation: g-reveal 0.34s cubic-bezier(0.2, 1.4, 0.4, 1); }
+@keyframes g-reveal {
+  from { transform: scale(0.86); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}

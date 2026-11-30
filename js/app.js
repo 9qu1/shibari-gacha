@@ -1,12 +1,13 @@
 // 縛りガチャ：ゲームのページの画面
 // どのゲームでも同じ。ちがいは games/<id>.js のデータと registry.js の色・名前・人数だけ。
 
-import { GAMES, SITE } from "../games/registry.js?v=9f1239e";
-import * as E from "./engine.js?v=9f1239e";
-import * as store from "./store.js?v=9f1239e";
-import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=9f1239e";
-import { reel, runReels, skipReels } from "./reel.js?v=9f1239e";
-import { createRoomClient } from "./room.js?v=9f1239e";
+import { GAMES, SITE } from "../games/registry.js?v=34fe746";
+import * as E from "./engine.js?v=34fe746";
+import * as store from "./store.js?v=34fe746";
+import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=34fe746";
+import { reel, runReels, skipReels } from "./reel.js?v=34fe746";
+import { playGacha, skipGacha } from "./gacha.js?v=34fe746";
+import { createRoomClient } from "./room.js?v=34fe746";
 
 const gameId = document.body.dataset.game;
 const meta = GAMES.find(g => g.id === gameId);
@@ -16,6 +17,8 @@ const game = (await import(`../games/${gameId}.js?v=${encodeURIComponent(BUILD)}
 const MAX_P = Math.min(meta.maxPlayers || meta.teamSize, E.MAX_PLAYERS); // 「あそぶ人」の上限
 const MAX_T = Math.min(meta.maxTeams || 2, E.MAX_TEAMS);
 const hasRanks = Array.isArray(game.ranks) && game.ranks.length > 0;
+const RW = game.rankWord || "ランク"; // ランクの呼び方（スプラは「ウデマエ」・麻雀は「強さ」）
+const NOTEAM = game.teams === false; // チームに分けないゲーム（麻雀など）
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 // 絵（Codex のオリジナルだけ・どのゲームでも同じ・README の「絵」）。結果の絵は先に読んでおく（最初の結果から出るように）
 const ART = {
@@ -74,8 +77,8 @@ function playerList() {
 // ── チーム ─────────────────────────────────────────────
 
 /** 1チームの人数より多いときは、かならずチームに分ける */
-const teamForced = () => S.count > meta.teamSize;
-const teamOn = () => S.count >= 2 && (S.team.on || teamForced());
+const teamForced = () => !NOTEAM && S.count > meta.teamSize;
+const teamOn = () => !NOTEAM && S.count >= 2 && (S.team.on || teamForced());
 function kTeams() {
   const need = Math.ceil(S.count / meta.teamSize);
   return Math.max(2, Math.min(Math.max(MAX_T > 2 ? S.team.k : 2, need), MAX_T, S.count));
@@ -189,7 +192,7 @@ function rankSelect(value, onPick, label, fk = "") {
   const sel = h(
     "select",
     { class: "rank-sel", "aria-label": label, dataset: fk ? { fk } : {}, onchange: e => onPick(e.target.value) },
-    h("option", { value: "" }, "ランク"),
+    h("option", { value: "" }, `${RW}`),
     game.ranks.map(r => h("option", { value: r }, r)),
   );
   sel.value = game.ranks.includes(value) ? value : "";
@@ -316,7 +319,7 @@ function addForm(placeholder, key, onAdd) {
 
 function refocus(key) {
   if (!key) return;
-  const el = $(`input[data-add="${key}"]`);
+  const el = $(`input[data-add="${key}"]`) || $(`[data-fk="${key}"]`);
   if (el) el.focus();
 }
 
@@ -426,7 +429,7 @@ function renderPlayers() {
               renderPlayers();
             }
           },
-          `${i + 1}人目のランク`,
+          `${i + 1}人目の${RW}`,
           fkOf("r", i),
         ),
       sync && n > 1 && h("button", { type: "button", class: "pl-x", "aria-label": `${String(names[i] || "").trim() || `プレイヤー${i + 1}`}を「あそぶ人」から外す`, onclick: () => dropRow(i) }, "×"),
@@ -442,8 +445,8 @@ function renderPlayers() {
       changedCount,
       { cls: "count-seg" + (MAX_P > 5 ? " grid5" : "") },
     ),
-    sync && h("p", { class: "hint", id: "players-auto" }, "部屋に入った人が自動で入ります。名前・ランク・チームはここで直せて、× で外せます（外した人は部屋の欄の「＋入れる」で戻せます）。"),
-    n === 1 && !sync && h("p", { class: "hint" }, `友だちとやるときは人数を増やすと、1人ずつ別の縛りや、罰ゲームを受ける人も決められます。${MAX_P > meta.teamSize ? `${MAX_P}人までのカスタムはチームにも分けられます。` : ""}`),
+    sync && h("p", { class: "hint", id: "players-auto" }, `部屋に入った人が自動で入ります。名前・${RW}・チームはここで直せて、× で外せます（外した人は部屋の欄の「＋入れる」で戻せます）。`),
+    n === 1 && !sync && h("p", { class: "hint" }, `友だちとやるときは人数を増やすと、1人ずつ別の縛りや、罰ゲームを受ける人も決められます。${!NOTEAM && MAX_P > meta.teamSize ? `${MAX_P}人までのカスタムはチームにも分けられます。` : ""}`),
     n > 1 && [
       hasRanks &&
         lineOpt(
@@ -458,10 +461,11 @@ function renderPlayers() {
             persist();
             renderAll();
           },
-          "ランクも入れる",
-          "チーム分けとハンデに使います",
+          `${RW}も入れる`,
+          NOTEAM ? "ハンデに使います" : "チーム分けとハンデに使います",
         ),
       h("div", { class: "names" + (S.rankOn && hasRanks ? " with-rank" : "") + (on ? " with-team" : "") }, range(0, n - 1).map(playerRow)),
+      !NOTEAM &&
       h(
         "div",
         { class: "team-box" },
@@ -481,7 +485,7 @@ function renderPlayers() {
           seg(
             "分け方",
             [
-              { v: "balance", label: "ランクで平ら" },
+              { v: "balance", label: `${RW}で平ら` },
               { v: "random", label: "ランダム" },
               { v: "manual", label: "自分で決める" },
             ],
@@ -506,9 +510,9 @@ function renderPlayers() {
                 renderAll();
               },
             ),
-          S.team.how === "balance" && !(S.rankOn && hasRanks) && h("p", { class: "hint" }, hasRanks ? "「ランクも入れる」をオンにすると、ランクの平均がそろうように分けます（いまは人数だけそろえてランダム）。" : "人数だけそろえて分けます。"),
+          S.team.how === "balance" && !(S.rankOn && hasRanks) && h("p", { class: "hint" }, hasRanks ? `「${RW}も入れる」をオンにすると、${RW}の平均がそろうように分けます（いまは人数だけそろえてランダム）。` : "人数だけそろえて分けます。"),
           manual && h("p", { class: "hint" }, "名前の左の A・B を押すと、チームが入れかわります。"),
-          teamDirty && S.team.how === "balance" && h("p", { class: "hint warn" }, "ランクが変わりました。次に引くときに平らに分け直します（いま見るなら下のボタン）。"),
+          teamDirty && S.team.how === "balance" && h("p", { class: "hint warn" }, `${RW}が変わりました。次に引くときに平らに分け直します（いま見るなら下のボタン）。`),
           h("ul", { class: "team-sum", "aria-label": "いまのチーム" }, teamSummary()),
           h(
             "div",
@@ -526,8 +530,8 @@ function renderPlayers() {
             persist();
             renderAll();
           },
-          "ランクでハンデ",
-          "ランクが高い人ほどきつい縛り（配り方が「1人ずつ」のとき）",
+          `${RW}でハンデ`,
+          `${RW}が高い人ほどきつい縛り（配り方が「1人ずつ」のとき）`,
         ),
     ],
   );
@@ -570,8 +574,8 @@ function renderMode() {
 function handicapNote(deal) {
   if (!(S.rankOn && S.handicap && hasRanks) || S.count < 2) return null;
   return deal === "each"
-    ? h("p", { class: "hint" }, "ランクでハンデ: 1人ずつの縛りのむずかしさは、ランクで決まります（ランクが高いほど鬼）。")
-    : h("p", { class: "hint warn" }, "ランクでハンデは、配り方が「1人ずつ」のときに効きます。");
+    ? h("p", { class: "hint" }, `${RW}でハンデ: 1人ずつの縛りのむずかしさは、${RW}で決まります（${RW}が高いほど鬼）。`)
+    : h("p", { class: "hint warn" }, `${RW}でハンデは、配り方が「1人ずつ」のときに効きます。`);
 }
 
 function classicBody() {
@@ -769,14 +773,41 @@ function renderPen() {
   const pDef = E.penDef(game);
   const nCond = E.candidates(cDef, cfg.cond).length;
   const nPen = E.candidates(pDef, cfg.list).length;
+  const ctx = { teams: teamOn(), solo: S.count === 1 };
+  const soloCond = ctx.solo && game.condPrefix !== false; // 1人なら「負けたら」だけ（だれがやるかは選ばない）
+  const pickCond = soloCond ? null : E.findPick(cDef, cfg.cond, "マイ条件", cfg.pick.cond);
+  const pickPen = E.findPick(pDef, cfg.list, "マイ罰ゲーム", cfg.pick.pen);
   const changed = opts => {
     persist();
     renderPen();
     renderCta();
     refocus(opts && opts.refocus);
   };
+  // 自分で選ぶ（"" = ガチャで決める）。外した候補も選べる
+  const pickSel = (def, cfg2, mineLabel, value, label, textOf, onPick, fk) => {
+    const groups = E.groupsOf(def, cfg2, mineLabel);
+    const sel = h(
+      "select",
+      { class: "pen-pick-sel", "aria-label": label, dataset: { fk }, onchange: e => onPick(e.target.value) },
+      h("option", { value: "" }, "🎲 ガチャで決める（おまかせ）"),
+      groups.length === 1
+        ? groups[0].items.map(it => h("option", { value: it.id }, textOf(it)))
+        : groups.map(g => h("optgroup", { label: g.label }, g.items.map(it => h("option", { value: it.id }, textOf(it))))),
+    );
+    sel.value = value || "";
+    sel.classList.toggle("picked", !!value);
+    return sel;
+  };
+  const who =
+    game.condPrefix === false
+      ? "罰ゲームは負けた人がやります。"
+      : ctx.solo
+        ? "罰ゲームは、試合に負けたらやります。"
+        : ctx.teams
+          ? "罰ゲームは負けたチームがやります（全員か、負けたチームの中の1人）。"
+          : "罰ゲームは、試合に負けたらやります（全員か、その中の1人）。";
   el.classList.toggle("off", !cfg.on);
-  add(el, 
+  add(el,
     h(
       "div",
       { class: "panel-head pen-head" },
@@ -788,15 +819,43 @@ function renderPen() {
         },
         "罰ゲームもセットで引く",
       ),
-      h("div", { class: "pen-head-text" }, h("h2", {}, "罰ゲームもセットで引く"), h("div", { class: "panel-sub" }, cfg.on ? `条件${nCond}こ × 罰ゲーム${nPen}こから` : "オフ（縛りだけ引きます）")),
+      h(
+        "div",
+        { class: "pen-head-text" },
+        h("h2", {}, "罰ゲームもセットで引く"),
+        h("div", { class: "panel-sub" }, !cfg.on ? "オフ（縛りだけ引きます）" : pickPen ? `罰ゲームは「${pickPen.t}」に決めてあります` : soloCond ? `罰ゲーム${nPen}こから` : `だれが${nCond}こ × 罰ゲーム${nPen}こから`),
+      ),
       h("img", { class: "pen-head-art", src: ART.penalty, alt: "", width: "52", height: "52", decoding: "async", "aria-hidden": "true" }),
     ),
+    cfg.on && h("p", { class: "hint pen-who" }, who),
     cfg.on &&
+      h(
+        "div",
+        { class: "pen-pick" },
+        !soloCond &&
+          field(
+            "だれがやる",
+            pickSel(cDef, cfg.cond, "マイ条件", pickCond ? pickCond.id : "", "だれがやるか", it => E.condText(game, it, ctx), v => {
+              cfg.pick.cond = v;
+              changed({ refocus: "pick-cond" });
+            }, "pick-cond"),
+          ),
+        field(
+          "なにをする",
+          pickSel(pDef, cfg.list, "マイ罰ゲーム", pickPen ? pickPen.id : "", "罰ゲーム", it => it.t, v => {
+            cfg.pick.pen = v;
+            changed({ refocus: "pick-pen" });
+          }, "pick-pen"),
+        ),
+      ),
+    cfg.on &&
+      !pickPen &&
       levelChips("つよさ", E.PEN_LEVELS, cfg.list.lvOff, v => {
         cfg.list.lvOff = v;
         changed();
       }),
     cfg.on &&
+      !pickPen &&
       h(
         "label",
         { class: "check pen-real" },
@@ -814,16 +873,16 @@ function renderPen() {
     cfg.on &&
       details(
         "pen",
-        "条件と罰ゲームを細かく",
+        "ガチャに入れるものを選ぶ・自分で足す",
         () => [
-          h("h3", { class: "sub-title" }, "どんなときに？（条件）"),
-          candEditor(cDef, cfg.cond, { onChange: changed, placeholder: "条件を足す（例：一番ヘッドショットが少ない人）", mineLabel: "マイ条件", addKey: "cond" }),
+          !soloCond && h("h3", { class: "sub-title" }, game.condPrefix === false ? "だれがやる？" : ctx.teams ? "だれがやる？（負けたチームの中から）" : "だれがやる？（負けたときに）"),
+          !soloCond && candEditor(cDef, cfg.cond, { onChange: changed, placeholder: "足す（例：一番ヘッドショットが少ない人）", mineLabel: "マイ条件", addKey: "cond" }),
           h("h3", { class: "sub-title" }, "なにをする？（罰ゲーム）"),
           candEditor(pDef, cfg.list, { onChange: changed, placeholder: "罰ゲームを足す（例：好きな人の名前を叫ぶ）", mineLabel: "マイ罰ゲーム", addKey: "pen" }),
         ],
         () => renderPen(),
       ),
-    h("div", { class: "row-btns" }, h("button", { type: "button", class: "btn ghost", onclick: () => doDraw("penalty") }, "罰ゲームだけ引く")),
+    h("div", { class: "row-btns" }, h("button", { type: "button", class: "btn ghost", onclick: () => doDraw("penalty") }, pickPen && (pickCond || soloCond) ? "罰ゲームを出す" : "罰ゲームだけ引く")),
   );
 }
 
@@ -923,7 +982,7 @@ const PEN_LV_LABEL = { 1: "ゆるめ", 2: "ふつう", 3: "きつめ" };
 function poolFor(kind, secId) {
   if (kind === "classic") return E.candidates(E.classicDef(game), S.classic).map(c => E.nameOf(c));
   if (kind === "pen") return E.candidates(E.penDef(game), S.pen.list).map(c => c.t);
-  if (kind === "cond") return E.candidates(E.condDef(game), S.pen.cond).map(c => c.t);
+  if (kind === "cond") return E.candidates(E.condDef(game), S.pen.cond).map(c => E.condText(game, c, current ? E.penCtx(current) : {}));
   const sec = E.findSec(game, secId);
   return sec ? E.candidates(sec, S.sec[secId] || E.defaultSectionCfg(sec)).map(c => c.t) : [];
 }
@@ -992,9 +1051,13 @@ function secCard(label, items, secId, key, onReroll) {
   );
 }
 
+let renderSeq = 0; // 結果を描きなおした回数（演出の途中で描きなおしたら、前の演出のつづきは捨てる）
+
 function renderResult({ animate = false, animateKeys = null, animateWho = false } = {}) {
   const res = current;
   const ov = $("#overlay");
+  const seq = ++renderSeq;
+  skipGacha();
   clear(ov);
   const solo = res.players.length === 1;
   const ro = !!currentShared; // 共有された結果・部屋のホストの結果は見るだけ
@@ -1175,13 +1238,26 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
   else if (animate) targets = boxes;
   else targets = [];
   const els = targets.flatMap(b => $$(".reel", b));
-  if (els.length) {
+  // ガチャガチャの演出（引いたときだけ。チーム分けだけ・演出をはぶく・動きを減らす設定のときは出さない）
+  const intro = animate && !animateKeys && !S.fast && !reduceMotion && res.mode !== "teams";
+  if (els.length || intro) {
     spinning = true;
     sheet.classList.add("is-spinning");
-    runReels(els, { base: animateKeys ? 550 : 750, step: animateKeys ? 160 : res.players.length > 5 ? 110 : 230, fast: S.fast || reduceMotion }).then(() => {
-      spinning = false;
-      sheet.classList.remove("is-spinning");
-    });
+    const spin = () =>
+      runReels(els, { base: animateKeys ? 550 : 750, step: animateKeys ? 160 : res.players.length > 5 ? 110 : 230, fast: S.fast || reduceMotion }).then(() => {
+        if (seq !== renderSeq) return;
+        spinning = false;
+        sheet.classList.remove("is-spinning");
+      });
+    if (intro) {
+      sheet.classList.add("g-wait");
+      playGacha(ov, { kind: res.mode === "penalty" ? "penalty" : "draw" }).then(() => {
+        if (seq !== renderSeq) return;
+        sheet.classList.remove("g-wait");
+        sheet.classList.add("g-show"); // 演出のあとに結果をポンと出す
+        spin();
+      });
+    } else spin();
   }
   if (animateWho && res.pen && res.pen.who) spinWho($(".who", sheet), res);
 }
@@ -1211,6 +1287,7 @@ function openResult(res, { animate = true, shared = false, animateKeys = null, a
 
 function closeResult() {
   skipReels();
+  skipGacha();
   spinning = false;
   $("#overlay").hidden = true;
   document.body.classList.remove("lock");
@@ -1226,6 +1303,7 @@ function history_replace() {
 
 function doDraw(mode = S.mode) {
   if (spinning) {
+    skipGacha();
     skipReels();
     return;
   }
@@ -1524,7 +1602,7 @@ function addBack(id) {
 
 /** あそぶ人を、いま部屋にいる人だけに戻す */
 function resetToRoom() {
-  if (!room.view || !confirm("「あそぶ人」を、いま部屋にいる人だけに戻しますか？（手で足した人・直した名前とランクは消えます）")) return;
+  if (!room.view || !confirm(`「あそぶ人」を、いま部屋にいる人だけに戻しますか？（手で足した人・直した名前と${RW}は消えます）`)) return;
   syncSt = null;
   syncPlayers(room.view);
   renderRoom();
@@ -1601,7 +1679,7 @@ function roomIntro() {
       },
     });
   const nameIn = h("input", { id: "room-name", type: "text", maxlength: 12, value: myName(), placeholder: "例：くぁくぁ", "aria-label": "あなたの名前", autocomplete: "nickname", onkeydown: imeGuard });
-  const rankIn = hasRanks && rankSelect(myRank(), () => {}, "あなたのランク");
+  const rankIn = hasRanks && rankSelect(myRank(), () => {}, `あなたの${RW}`);
   if (rankIn) rankIn.id = "room-rank";
   const submit = h("button", { type: "submit", class: "btn primary small", id: "room-submit", disabled: roomBusy || null }, roomBusy ? "つないでいます…" : isJoin ? "部屋に入る" : "部屋を作る");
   const form = h(
@@ -1647,7 +1725,7 @@ function roomIntro() {
     },
     isJoin && field("合言葉", codeIn),
     field("あなたの名前", nameIn),
-    rankIn && field("ランク（なくてもOK）", rankIn),
+    rankIn && field(`${RW}（なくてもOK）`, rankIn),
     h(
       "div",
       { class: "row-btns" },
@@ -1693,14 +1771,14 @@ function meEditor(m) {
     ),
     hasRanks &&
       field(
-        "ランク",
+        `${RW}`,
         rankSelect(
           (m && m.rank) || "",
           v => {
             store.save("me-rank:" + gameId, v);
-            room.profile({ rank: v }, { onOk: () => toast(v ? `ランクを${v}にしました` : "ランクを外しました") });
+            room.profile({ rank: v }, { onOk: () => toast(v ? `${RW}を${v}にしました` : `${RW}を外しました`) });
           },
-          "部屋でのランク",
+          `部屋での${RW}`,
         ),
       ),
   );
@@ -1754,7 +1832,7 @@ function roomInside(v) {
           h("p", {}, `${hostM ? hostM.name + "さん" : "ホスト"}が引くと、この画面に結果が出ます。`),
           v.result && h("button", { type: "button", class: "btn small", id: "room-see", onclick: () => room.view && room.view.result && showRoomResult(room.view.result, { type: "none" }) }, "いまの結果を見る"),
         ),
-    details("me", "自分の名前・ランクを変える", () => meEditor(meM), () => renderRoom(true)),
+    details("me", `自分の名前・${RW}を変える`, () => meEditor(meM), () => renderRoom(true)),
     h(
       "div",
       { class: "row-btns end" },
@@ -1835,7 +1913,7 @@ function renderFoot() {
         type: "button",
         class: "mini",
         onclick: () => {
-          if (!confirm(`${meta.name}の設定を最初の状態に戻しますか？（名前・ランクと結果の記録は残ります）`)) return;
+          if (!confirm(`${meta.name}の設定を最初の状態に戻しますか？（名前・${RW}と結果の記録は残ります）`)) return;
           S = E.defaultSettings(game);
           persist();
           open.clear();

@@ -74,6 +74,24 @@ export const GAMES = [
     lead: "王道の縛りはボタン1つ。ブキ・スペシャル・ステージ・ルールを細かく決めたいときは「カスタム縛り」へ。8人までのチーム分けと、みんなの画面に結果を出す部屋もあります。",
   },
   {
+    id: "mahjong",
+    name: "麻雀",
+    short: "麻雀",
+    status: "ready",
+    teamSize: 4,
+    maxPlayers: 4, // 1卓。チームには分けない（mahjong.js の teams: false）
+    maxTeams: 2,
+    accent: "#1fbf75",
+    onAccent: "#04140c",
+    hero: "img/mahjong-hero.webp", // 看板の絵（Codex のオリジナル・design/raw/mj-hero-b.png が元）
+    og: "img/ogp-mahjong.jpg",
+    owner: "", // 会社のゲームではないので、商標の一言は出さない
+    title: "麻雀 縛りルーレット｜縛りガチャ（罰ゲームつき）",
+    description:
+      "麻雀の縛りをワンタップで抽選。鳴き禁止・リーチ禁止・役縛りなどの縛りと、ラスの人がやる罰ゲームをセットで決められます。リアルの卓でも、ネット麻雀の友人戦でも。部屋を作れば結果をみんなの画面に同時に出せます。",
+    lead: "王道の縛りはボタン1つ。狙う役やルールを細かく決めたいときは「カスタム縛り」へ。罰ゲームはラスの人がやります。リアルの卓でも、ネット麻雀の友人戦でも使えます。",
+  },
+  {
     id: "apex",
     name: "Apex Legends",
     short: "APEX",
@@ -89,5 +107,6 @@ export const GAMES = [
 
 /** ページの下に出す、権利についての一言 */
 export function legalText(g) {
+  if (!g.owner) return ""; // 会社のゲームではないもの（麻雀など）
   return `${g.name} は ${g.owner} の商標または登録商標です。このサイトは非公式のファンツールで、${g.owner} とは関係ありません。`;
 }
