@@ -1,12 +1,12 @@
 // 縛りガチャ：ゲームのページの画面
 // どのゲームでも同じ。ちがいは games/<id>.js のデータと registry.js の色・名前・人数だけ。
 
-import { GAMES, SITE } from "../games/registry.js?v=53deb9b";
-import * as E from "./engine.js?v=53deb9b";
-import * as store from "./store.js?v=53deb9b";
-import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=53deb9b";
-import { reel, runReels, skipReels } from "./reel.js?v=53deb9b";
-import { createRoomClient } from "./room.js?v=53deb9b";
+import { GAMES, SITE } from "../games/registry.js?v=f238db7";
+import * as E from "./engine.js?v=f238db7";
+import * as store from "./store.js?v=f238db7";
+import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=f238db7";
+import { reel, runReels, skipReels } from "./reel.js?v=f238db7";
+import { createRoomClient } from "./room.js?v=f238db7";
 
 const gameId = document.body.dataset.game;
 const meta = GAMES.find(g => g.id === gameId);
@@ -28,11 +28,28 @@ let names = arr(store.load("names", [])); // 名前はどのゲームでも共�
 let ranks = arr(store.load(RKEY, []));
 let history = (store.load(HKEY, []) || []).filter(r => r && r.v === 1).slice(0, 20);
 
+// 部屋のホストのとき、部屋に入った人を「あそぶ人」に自動で入れる。
+// links は names と同じ順で、部屋の人の id（ホストが手で足した人は ""）
+const SKEY = "sync:" + gameId;
+let links = [];
+let syncSt = null; // { code, out: [ホストが外した人の id], own: { id: { n: 名前を直した, r: ランクを直した } }, noRank: ランクをわざと消した }
+{
+  const s = store.load(SKEY, null);
+  if (s && typeof s === "object" && typeof s.code === "string") {
+    links = arr(s.links);
+    const own = {};
+    if (s.own && typeof s.own === "object") for (const [id, o] of Object.entries(s.own)) if (o && typeof o === "object") own[id] = { n: !!o.n, r: !!o.r };
+    syncSt = { code: s.code, out: (Array.isArray(s.out) ? s.out : []).filter(x => typeof x === "string").slice(0, 50), own, noRank: !!s.noRank };
+  }
+}
+const saveSync = () => (syncSt ? store.save(SKEY, { ...syncSt, links }) : store.remove(SKEY));
+
 const open = new Set(); // 「細かく」を開いているもの
 let current = null; // 表示中の結果
 let currentShared = false; // false / "url"（共有URLで開いた）/ "room"（部屋のホストの結果）
 let spinning = false;
 let teamDirty = false; // ランクを変えたあと、まだチームを分け直していない
+let renderedSync = false; // あそぶ人の欄を「部屋の人で自動」の形で描いたか
 
 const persist = () => store.save(KEY, S);
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
@@ -162,10 +179,10 @@ function details(key, label, body, rerender) {
   );
 }
 
-function rankSelect(value, onPick, label) {
+function rankSelect(value, onPick, label, fk = "") {
   const sel = h(
     "select",
-    { class: "rank-sel", "aria-label": label, onchange: e => onPick(e.target.value) },
+    { class: "rank-sel", "aria-label": label, dataset: fk ? { fk } : {}, onchange: e => onPick(e.target.value) },
     h("option", { value: "" }, "ランク"),
     game.ranks.map(r => h("option", { value: r }, r)),
   );
@@ -216,14 +233,16 @@ function candEditor(def, cfg, { onChange, placeholder, mineLabel = "マイ候補
           { class: "chips" },
           g.items.map(it => {
             const on = !off.has(it.id);
-            const dim = it.lv && lvOff.has(it.lv);
+            const lvDim = !!(it.lv && lvOff.has(it.lv));
+            const realDim = !!(cfg.noReal && it.real);
+            const dim = lvDim || realDim;
             const chip = h(
               "button",
               {
                 type: "button",
-                class: `chip${it.lv ? " lv" + it.lv : ""}${dim ? " dim" : ""}`,
+                class: `chip${it.lv ? " lv" + it.lv : ""}${it.real ? " real" : ""}${dim ? " dim" : ""}`,
                 "aria-pressed": String(on),
-                title: [it.d, dim ? "（むずかしさで外れています）" : ""].filter(Boolean).join(" ") || null,
+                title: [it.d, it.real ? "リアル系（ゲームの外でやる）" : "", realDim ? "（「リアル系は出さない」で外れています）" : lvDim ? "（むずかしさで外れています）" : ""].filter(Boolean).join(" ") || null,
                 onclick: () => {
                   cfg.off = on ? [...cfg.off, it.id] : cfg.off.filter(x => x !== it.id);
                   onChange();
@@ -321,7 +340,21 @@ function renderPlayers() {
   if (on) ensureAssign();
   const k = on ? kTeams() : 0;
   const manual = on && S.team.how === "manual";
+  const sync = syncing();
+  renderedSync = sync;
   const changedCount = v => {
+    if (syncing()) {
+      // 減らした: はみ出した部屋の人は「外した」ことにする（また自動で入らないように）
+      for (let i = v; i < S.count; i++) {
+        if (links[i]) syncSt.out.push(links[i]);
+        names[i] = "";
+        ranks[i] = "";
+        links[i] = "";
+      }
+      // 増やした: 新しい行は手で足す人（空いていれば、次に入ってきた人がそこに入る）
+      for (let i = S.count; i < v; i++) links[i] = "";
+      savePlayers();
+    }
     S.count = v;
     if (teamOn()) ensureAssign(S.team.how !== "manual");
     persist();
@@ -359,9 +392,16 @@ function renderPlayers() {
         value: names[i] || "",
         placeholder: `プレイヤー${i + 1}`,
         "aria-label": `${i + 1}人目の名前`,
+        dataset: { fk: fkOf("n", i) },
         oninput: e => {
           names[i] = e.target.value;
           store.save("names", names);
+          if (syncing() && links[i]) {
+            // ★ホストが直した名前は、本人が名前を変えても上書きしない（空にすると本人の名前に戻る）
+            const m = memberOf(links[i]);
+            const t = e.target.value.trim();
+            setOwn(links[i], "n", !!t && (!m || t !== m.name));
+          }
         },
       }),
       S.rankOn &&
@@ -371,13 +411,19 @@ function renderPlayers() {
           v => {
             ranks[i] = v;
             store.save(RKEY, ranks);
+            if (syncing() && links[i]) {
+              const m = memberOf(links[i]);
+              setOwn(links[i], "r", v !== okRank(m && m.rank));
+            }
             if (on && S.team.how === "balance") {
               teamDirty = true;
               renderPlayers();
             }
           },
           `${i + 1}人目のランク`,
+          fkOf("r", i),
         ),
+      sync && n > 1 && h("button", { type: "button", class: "pl-x", "aria-label": `${String(names[i] || "").trim() || `プレイヤー${i + 1}`}を「あそぶ人」から外す`, onclick: () => dropRow(i) }, "×"),
     );
   };
 
@@ -390,13 +436,18 @@ function renderPlayers() {
       changedCount,
       { cls: "count-seg" + (MAX_P > 5 ? " grid5" : "") },
     ),
-    n === 1 && h("p", { class: "hint" }, `友だちとやるときは人数を増やすと、1人ずつ別の縛りや、罰ゲームを受ける人も決められます。${MAX_P > meta.teamSize ? `${MAX_P}人までのカスタムはチームにも分けられます。` : ""}`),
+    sync && h("p", { class: "hint", id: "players-auto" }, "部屋に入った人が自動で入ります。名前・ランク・チームはここで直せて、× で外せます（外した人は部屋の欄の「＋入れる」で戻せます）。"),
+    n === 1 && !sync && h("p", { class: "hint" }, `友だちとやるときは人数を増やすと、1人ずつ別の縛りや、罰ゲームを受ける人も決められます。${MAX_P > meta.teamSize ? `${MAX_P}人までのカスタムはチームにも分けられます。` : ""}`),
     n > 1 && [
       hasRanks &&
         lineOpt(
           S.rankOn,
           v => {
             S.rankOn = v;
+            if (syncing()) {
+              syncSt.noRank = !v; // ★わざと消したら、ランクつきの人が入ってきても勝手につけない
+              saveSync();
+            }
             if (on && S.team.how === "balance") ensureAssign(true);
             persist();
             renderAll();
@@ -738,6 +789,21 @@ function renderPen() {
         cfg.list.lvOff = v;
         changed();
       }),
+    cfg.on &&
+      h(
+        "label",
+        { class: "check pen-real" },
+        h("input", {
+          type: "checkbox",
+          id: "pen-no-real",
+          checked: cfg.list.noReal ? true : null,
+          onchange: e => {
+            cfg.list.noReal = e.target.checked;
+            changed();
+          },
+        }),
+        h("span", {}, "リアル系は出さない", h("small", {}, "筋トレ・おごるなど、ゲームの外でやる罰ゲーム")),
+      ),
     cfg.on &&
       details(
         "pen",
@@ -1203,6 +1269,9 @@ const room = createRoomClient({
     const fresh = v.seq > lastSeq;
     lastSeq = v.seq;
     document.body.classList.toggle("guest", !host);
+    if (host) syncPlayers(v);
+    // ★中身が変わらなくても、「自動」の形（× や知らせ）が変わったら描き直す（読み込み直した直後・ホストが替わったとき）
+    if (syncing() !== renderedSync) afterPlayersChanged(shapeNow());
     if (host && wasGuest) {
       toast("あなたがホストになりました。引いた結果が部屋の全員に出ます");
       renderAll();
@@ -1213,6 +1282,10 @@ const room = createRoomClient({
     if (!host && fresh && !first && v.result) showRoomResult(v.result, v.anim || { type: "all" });
   },
   onLeft: msg => {
+    syncSt = null; // 部屋を出たら、あそぶ人はそのまま残して、部屋の人とのつながりだけ消す
+    links = [];
+    saveSync();
+    if (renderedSync) afterPlayersChanged(shapeNow());
     document.body.classList.remove("guest");
     wasGuest = false;
     lastSeq = -1;
@@ -1241,36 +1314,232 @@ function showRoomResult(raw, anim) {
   openResult(res, { animate: anim.type === "all", shared: "room", animateKeys: anim.type === "keys" ? anim.keys : null, animateWho: anim.type === "who" });
 }
 
-function importMembers(v) {
-  const list = v.members.slice(0, MAX_P);
-  names = list.map(m => m.name);
-  ranks = list.map(m => (hasRanks && game.ranks.includes(m.rank) ? m.rank : ""));
+// ── 部屋の人を「あそぶ人」に自動で入れる（ホストだけ） ──
+
+/** いま部屋のホストで、「あそぶ人」を部屋の人に合わせているか */
+function syncing() {
+  const v = room.view;
+  return !!(room.seat && v && v.hostId === v.you && syncSt && syncSt.code === v.code);
+}
+const okRank = r => (hasRanks && game.ranks.includes(r) ? r : "");
+const memberOf = id => (id && room.view ? room.view.members.find(m => m.id === id) || null : null);
+/** 入力欄の目じるし（部屋の人は id・手で足した人は何番目か）。作り直しても同じ欄に戻すため */
+function fkOf(kind, i) {
+  return links[i] ? `${kind}:${links[i]}` : `${kind}#${i}`;
+}
+function setOwn(id, key, v) {
+  const o = syncSt.own[id] || { n: false, r: false };
+  o[key] = v;
+  if (o.n || o.r) syncSt.own[id] = o;
+  else delete syncSt.own[id];
+  saveSync();
+}
+function savePlayers() {
   store.save("names", names);
   store.save(RKEY, ranks);
-  S.count = Math.max(1, list.length);
-  if (ranks.some(Boolean)) S.rankOn = true;
-  if (teamOn()) ensureAssign(S.team.how !== "manual");
+  if (syncSt) saveSync();
+}
+function removeRow(i) {
+  names.splice(i, 1);
+  ranks.splice(i, 1);
+  links.splice(i, 1);
+  if (Array.isArray(S.team.assign)) S.team.assign.splice(i, 1);
+  S.count = Math.max(1, S.count - 1);
+}
+
+/** ★日本語の変換中に作り直すと、打ちかけの字が消える → 変換が終わってから */
+let composing = false;
+let renderLater = false;
+document.addEventListener("compositionstart", () => (composing = true));
+document.addEventListener("compositionend", () => {
+  composing = false;
+  if (!renderLater) return;
+  renderLater = false;
+  setTimeout(() => keepFocus(() => (renderAll(), renderRoom())), 0);
+});
+/** 作り直しても、打っていた欄（と書きかけの字）に戻す */
+function keepFocus(fn) {
+  const a = document.activeElement;
+  const ds = (a && a.dataset) || {};
+  const key = ds.fk || (ds.add ? "add:" + ds.add : "");
+  const val = ds.add ? a.value : null;
+  const sel = key && typeof a.selectionStart === "number" ? [a.selectionStart, a.selectionEnd] : null;
+  fn();
+  if (!key || (a.isConnected && document.activeElement === a)) return;
+  const b = key.startsWith("add:") ? $(`[data-add="${CSS.escape(key.slice(4))}"]`) : $(`[data-fk="${CSS.escape(key)}"]`);
+  if (!b) return;
+  if (val != null) b.value = val;
+  b.focus({ preventScroll: true });
+  if (sel && b.setSelectionRange) {
+    try {
+      b.setSelectionRange(sel[0], sel[1]);
+    } catch {
+      /* 選べない欄 */
+    }
+  }
+}
+const shapeNow = () => JSON.stringify([teamOn(), S.count > 1, teamOn() ? kTeams() : 0]);
+/** あそぶ人が変わったあと（ほかの欄の書きかけを消さないように、あそぶ人と、形が変わったときだけ縛りの欄を作り直す） */
+function afterPlayersChanged(shapeBefore) {
+  const go = () => {
+    renderPlayers();
+    if (shapeNow() !== shapeBefore) {
+      renderMode();
+      renderPen();
+    }
+    renderCta();
+  };
+  if (composing) renderLater = true;
+  else keepFocus(go);
+}
+
+/**
+ * 部屋の様子が届くたびに（ホストだけ）: 出た人を外す・名前とランクの変更を写す・入った人を足す。
+ * 変わったところがなければ何もしない（12秒ごとの入り直しでも作り直さない）
+ */
+function syncPlayers(v) {
+  if (!v || v.hostId !== v.you) return false;
+  const before = shapeNow();
+  const mem = new Map(v.members.map(m => [m.id, m]));
+  if (!syncSt || syncSt.code !== v.code) {
+    // はじめて（部屋を作った・ホストになった）: 部屋の人で埋めなおす
+    syncSt = { code: v.code, out: [], own: {}, noRank: false };
+    const list = v.members.slice(0, MAX_P);
+    names = list.map(m => m.name);
+    ranks = list.map(m => okRank(m.rank));
+    links = list.map(m => m.id);
+    S.count = Math.max(1, list.length);
+    if (ranks.some(Boolean)) S.rankOn = true;
+    if (teamOn()) ensureAssign(S.team.how !== "manual");
+    savePlayers();
+    persist();
+    afterPlayersChanged(before);
+    return true;
+  }
+  let changed = false;
+  let teamChange = false;
+  let rankChange = false;
+  const n = S.count;
+  names = Array.from({ length: n }, (_, i) => names[i] || "");
+  ranks = Array.from({ length: n }, (_, i) => ranks[i] || "");
+  links = Array.from({ length: n }, (_, i) => links[i] || "");
+  syncSt.out = syncSt.out.filter(id => mem.has(id));
+  for (const id of Object.keys(syncSt.own)) if (!mem.has(id)) delete syncSt.own[id];
+  // 出た人（部屋から消えた人）を外す。離席中の人は残す
+  for (let i = S.count - 1; i >= 0; i--) {
+    if (!links[i] || mem.has(links[i])) continue;
+    if (S.count === 1) {
+      names[0] = "";
+      ranks[0] = "";
+      links[0] = "";
+    } else removeRow(i);
+    changed = teamChange = true;
+  }
+  // 名前・ランクの変更（ホストが直したところはそのまま）
+  for (let i = 0; i < S.count; i++) {
+    const m = links[i] && mem.get(links[i]);
+    if (!m) continue;
+    const o = syncSt.own[m.id] || {};
+    if (!o.n && names[i] !== m.name) {
+      names[i] = m.name;
+      changed = true;
+    }
+    if (!o.r && ranks[i] !== okRank(m.rank)) {
+      ranks[i] = okRank(m.rank);
+      changed = rankChange = true;
+    }
+  }
+  // 入った人を足す（空いている行があればそこへ・なければ後ろへ・いっぱいなら見るだけ）
+  const inList = new Set(links.slice(0, S.count).filter(Boolean));
+  for (const m of v.members) {
+    if (inList.has(m.id) || syncSt.out.includes(m.id)) continue;
+    let i = -1;
+    for (let j = 0; j < S.count; j++) {
+      if (!links[j] && !String(names[j] || "").trim()) {
+        i = j;
+        break;
+      }
+    }
+    if (i < 0) {
+      if (S.count >= MAX_P) continue;
+      i = S.count;
+      S.count += 1;
+    }
+    names[i] = m.name;
+    ranks[i] = okRank(m.rank);
+    links[i] = m.id;
+    inList.add(m.id);
+    changed = teamChange = true;
+    if (ranks[i]) rankChange = true;
+  }
+  if (!changed) return false;
+  if (rankChange && !S.rankOn && !syncSt.noRank && ranks.slice(0, S.count).some(Boolean)) {
+    S.rankOn = true;
+    teamChange = true;
+  }
+  if (teamChange) {
+    if (teamOn()) ensureAssign(S.team.how !== "manual");
+  } else if (rankChange && teamOn() && S.team.how === "balance") teamDirty = true;
+  savePlayers();
   persist();
-  renderAll();
-  toast(v.members.length > MAX_P ? `先に入った${MAX_P}人を「あそぶ人」にしました` : `部屋の${list.length}人を「あそぶ人」にしました`);
-  $("#p-players").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  afterPlayersChanged(before);
+  return true;
+}
+
+/** ホストが × で外す（部屋の人なら、また自動で入らないように覚えておく） */
+function dropRow(i) {
+  const id = links[i];
+  const nm = String(names[i] || "").trim() || `プレイヤー${i + 1}`;
+  const before = shapeNow();
+  if (id && syncSt && !syncSt.out.includes(id)) syncSt.out.push(id);
+  removeRow(i);
+  if (teamOn()) ensureAssign(S.team.how !== "manual");
+  savePlayers();
+  persist();
+  afterPlayersChanged(before);
+  renderRoom();
+  toast(id ? `${nm}さんを「あそぶ人」から外しました（部屋には残っています）` : `${nm}を外しました`);
+}
+
+/** 外した人・あふれた人を「あそぶ人」に戻す */
+function addBack(id) {
+  if (!syncing()) return;
+  syncSt.out = syncSt.out.filter(x => x !== id);
+  saveSync();
+  syncPlayers(room.view);
+  renderRoom();
+  const m = memberOf(id);
+  if (links.slice(0, S.count).includes(id)) toast(`${m ? m.name + "さん" : "その人"}を「あそぶ人」に入れました`);
+  else toast(`「あそぶ人」は${MAX_P}人までです。× でだれかを外してから入れてね`);
+}
+
+/** あそぶ人を、いま部屋にいる人だけに戻す */
+function resetToRoom() {
+  if (!room.view || !confirm("「あそぶ人」を、いま部屋にいる人だけに戻しますか？（手で足した人・直した名前とランクは消えます）")) return;
+  syncSt = null;
+  syncPlayers(room.view);
+  renderRoom();
+  toast("部屋にいる人だけにしました");
 }
 
 function memberList(v) {
   const host = v.hostId === v.you;
+  const sync = host && syncing();
+  const inList = new Set(sync ? links.slice(0, S.count).filter(Boolean) : []);
   return h(
     "ul",
     { class: "mem-list", id: "room-members", "aria-label": "部屋にいる人" },
     v.members.map(m =>
       h(
         "li",
-        { class: "mem" + (m.on ? " on" : m.away ? " away" : " wait") },
+        { class: "mem" + (m.on ? " on" : m.away ? " away" : " wait") + (sync && !inList.has(m.id) ? " out" : "") },
         h("span", { class: "mem-dot", "aria-hidden": "true" }),
         h("span", { class: "mem-name" }, m.name),
         m.rank && h("span", { class: "mem-rank" }, m.rank),
         m.id === v.hostId && h("span", { class: "mem-tag" }, "ホスト"),
         m.id === v.you && h("span", { class: "mem-tag you" }, "あなた"),
         !m.on && h("span", { class: "sr-only" }, m.away ? "（離席中）" : "（つなぎ直し中）"),
+        sync && !inList.has(m.id) && h("button", { type: "button", class: "mem-add", "aria-label": `${m.name}さんを「あそぶ人」に入れる`, onclick: () => addBack(m.id) }, "＋入れる"),
         host &&
           m.id !== v.you &&
           h(
@@ -1289,7 +1558,6 @@ function memberList(v) {
     ),
   );
 }
-const importLabel = v => `この${Math.min(v.members.length, MAX_P)}人を「あそぶ人」にする`;
 
 function roomIntro() {
   const head = h("div", { class: "panel-head" }, h("h2", {}, "みんなの画面に出す"), h("span", { class: "panel-sub" }, "部屋（合言葉）"));
@@ -1469,8 +1737,7 @@ function roomInside(v) {
     memberList(v),
     host
       ? [
-          h("div", { class: "row-btns" }, h("button", { type: "button", class: "btn small primary", id: "room-import", onclick: () => importMembers(room.view || v) }, importLabel(v))),
-          h("p", { class: "hint" }, "あなたが引いた結果（引き直し・受ける人のルーレットも）が、部屋の全員の画面に同時に出ます。"),
+          h("p", { class: "hint" }, `入った人は自動で「あそぶ人」に入ります（${MAX_P}人まで）。あなたが引いた結果（引き直し・受ける人のルーレットも）が、部屋の全員の画面に同時に出ます。`),
         ]
       : h(
           "div",
@@ -1482,6 +1749,7 @@ function roomInside(v) {
     h(
       "div",
       { class: "row-btns end" },
+      host && h("button", { type: "button", class: "mini", id: "room-reset-players", onclick: resetToRoom }, "あそぶ人を部屋の人だけに戻す"),
       h(
         "button",
         {
@@ -1508,8 +1776,6 @@ function renderRoom(force = false) {
   const key = JSON.stringify([!!room.seat, v && v.code, v && v.hostId === v.you, v && v.hostId, !!(v && v.result), roomForm, roomBusy, open.has("me")]);
   if (!force && v && key === roomKey && $("#room-members", el)) {
     $("#room-members", el).replaceWith(memberList(v));
-    const imp = $("#room-import", el);
-    if (imp) imp.textContent = importLabel(v);
     const host = v.members.find(m => m.id === v.hostId);
     const sub = $(".panel-sub", el);
     if (sub && v.hostId !== v.you && host) sub.textContent = `ホスト：${host.name}`;

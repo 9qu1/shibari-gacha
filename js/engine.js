@@ -3,7 +3,7 @@
 // ゲームごとのちがいは games/<id>.js のデータだけ。ここはどのゲームでも同じ。
 // rng は () => 0以上1未満 の関数（テストでは種つきの乱数を渡す）。
 
-import { COMMON } from "./common.js?v=53deb9b";
+import { COMMON } from "./common.js?v=f238db7";
 
 export const LEVELS = [
   { lv: 1, label: "ゆるめ" },
@@ -108,6 +108,7 @@ export function candidates(def, cfg = {}, mineLabel) {
     for (const it of g.items) {
       if (off.has(it.id)) continue;
       if (it.lv && lvOff.has(it.lv)) continue;
+      if (cfg.noReal && it.real) continue; // リアル系（ゲームの外でやる罰ゲーム）を出さない
       out.push({ ...it, g: g.id });
     }
   }
@@ -403,7 +404,7 @@ export function defaultSettings(game) {
     pen: {
       on: true,
       cond: { off: [], extra: [] },
-      list: { off: [], extra: [], lvOff: [] },
+      list: { off: [], extra: [], lvOff: [], noReal: false }, // noReal = リアル系（real: true）は出さない
     },
   };
 }
