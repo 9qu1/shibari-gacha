@@ -41,13 +41,19 @@ export const GAMES = [
     id: "overwatch",
     name: "オーバーウォッチ",
     short: "OW",
-    status: "soon",
+    status: "ready",
     teamSize: 5,
     maxPlayers: 10,
     maxTeams: 2,
     accent: "#f99e1a",
     onAccent: "#1a1206",
+    hero: "img/overwatch-hero.webp", // 看板の絵（Codex のオリジナル・design/raw/ow-hero-*.png が元）
+    og: "img/ogp-overwatch.jpg",
     owner: "Blizzard Entertainment",
+    title: "オーバーウォッチ 縛りルーレット｜縛りガチャ（罰ゲームつき）",
+    description:
+      "OW の縛りをワンタップで抽選。王道の縛りも、ヒーロー・スキル・マップの細かい縛りも、罰ゲームとセットで決められます。10人のカスタムはランクでチーム分け（ロール固定 1-2-2 も）、部屋を作れば結果をみんなの画面に同時に出せます。",
+    lead: "王道の縛りはボタン1つ。ヒーロー（ロール固定 1-2-2 も）・スキル・マップを細かく決めたいときは「カスタム縛り」へ。10人までのチーム分けと、みんなの画面に結果を出す部屋もあります。",
   },
   {
     id: "splatoon",
