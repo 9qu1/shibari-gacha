@@ -126,6 +126,45 @@ a { color: inherit; }
   border-radius: 6px;
 }
 .hero-lead { margin: 12px 0 0; color: var(--sub); max-width: 40em; }
+
+/* 看板の絵（オリジナルの絵だけ）。上に絵、下に向かって消えていくところに題名を重ねる */
+.hero.has-art { position: relative; isolation: isolate; padding-top: clamp(150px, 40vw, 250px); }
+.hero-art {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: -16px;
+  right: -16px;
+  height: clamp(250px, 66vw, 420px);
+  overflow: hidden;
+  pointer-events: none;
+}
+.hero-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 68% 45%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 38%, transparent 94%);
+  mask-image: linear-gradient(to bottom, #000 38%, transparent 94%);
+}
+.hero.has-art .hero-kicker {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: rgba(13, 16, 22, 0.78);
+}
+.hero.has-art .hero-title { text-shadow: 0 2px 14px rgba(0, 0, 0, 0.75), 0 0 2px rgba(0, 0, 0, 0.6); }
+.hero.has-art .hero-game { text-shadow: none; }
+@media (min-width: 800px) {
+  .hero-art { left: 0; right: 0; border-radius: 0 0 24px 24px; }
+  .hero-art img {
+    -webkit-mask-image: linear-gradient(to bottom, #000 38%, transparent 94%), linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+    -webkit-mask-composite: source-in;
+    mask-image: linear-gradient(to bottom, #000 38%, transparent 94%), linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+    mask-composite: intersect;
+  }
+}
 .nowrap { white-space: nowrap; }
 
 .panel {
@@ -397,6 +436,16 @@ a { color: inherit; }
 .pen-panel.off::before { opacity: 0.25; }
 .pen-head { justify-content: flex-start; gap: 12px; }
 .pen-head-text { min-width: 0; }
+.pen-head-art {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  margin-left: auto;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--hazard) 70%, transparent);
+  transition: opacity 0.2s, filter 0.2s;
+}
+.pen-panel.off .pen-head-art { opacity: 0.35; filter: grayscale(1); }
 
 /* ── さっきの結果 ── */
 .hist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
@@ -517,6 +566,30 @@ a { color: inherit; }
   to { transform: none; opacity: 1; }
 }
 .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+/* 結果の上の絵（カプセルが開く・オリジナル）。見出しは絵の下の方に重ねる */
+.sheet { position: relative; isolation: isolate; }
+.sheet-art {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: clamp(150px, 38vw, 210px);
+  border-radius: 22px 22px 0 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.sheet-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 62% 52%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 35%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 35%, transparent 100%);
+}
+.sheet-head > div:first-child { padding-top: clamp(84px, 24vw, 128px); text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8); }
+.sheet-head .icon-btn { background: rgba(13, 16, 22, 0.7); }
 .sheet-kicker { font-size: 12px; font-weight: 800; color: var(--accent); letter-spacing: 0.08em; }
 .sheet-head h2 { margin: 0; font-size: 22px; font-weight: 900; }
 .icon-btn {
@@ -637,13 +710,29 @@ a { color: inherit; }
 .p-row .reroll { width: 30px; height: 30px; font-size: 16px; }
 
 .pen-box {
-  margin-top: 16px;
+  position: relative;
+  margin-top: 46px;
   padding: 4px;
   border-radius: 16px;
   background: repeating-linear-gradient(-45deg, var(--hazard) 0 12px, #1b1b1b 12px 24px);
 }
+/* 罰ゲームの枠の上に飛び出すメダル（ハンマーの絵・オリジナル） */
+.pen-art {
+  position: absolute;
+  z-index: 1;
+  top: -44px;
+  left: 50%;
+  width: 76px;
+  height: 76px;
+  margin-left: -38px;
+  border-radius: 50%;
+  border: 4px solid var(--hazard);
+  background: #17130d;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
 .pen-inner {
-  padding: 10px 14px 14px;
+  padding: 34px 14px 14px;
   border-radius: 12px;
   background: #17130d;
   text-align: center;
@@ -745,6 +834,27 @@ a.game-card:hover { border-color: var(--accent); transform: translateY(-1px); }
 .game-name { font-size: 18px; font-weight: 900; line-height: 1.3; margin-top: 4px; }
 .game-go { margin-top: auto; font-size: 13px; font-weight: 800; color: var(--accent); }
 .game-card.soon { filter: saturate(0.4); opacity: 0.6; }
+/* トップのカードの絵（看板の絵を右に寄せて、左の文字の下は消していく） */
+.game-card.has-art { isolation: isolate; }
+.game-card.has-art::after { display: none; }
+.game-card-art {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 78% 40%;
+  -webkit-mask-image: linear-gradient(100deg, transparent 8%, rgba(0, 0, 0, 0.55) 45%, #000 80%);
+  mask-image: linear-gradient(100deg, transparent 8%, rgba(0, 0, 0, 0.55) 45%, #000 80%);
+}
+.game-card.has-art .game-name { text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9); }
+.game-card.has-art .game-go {
+  align-self: flex-start;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: rgba(13, 16, 22, 0.82);
+}
 .game-card.soon .game-go { color: var(--sub); }
 .how ol { margin: 10px 0 0; padding-left: 1.4em; display: grid; gap: 8px; }
 .how li strong { display: block; }

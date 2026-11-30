@@ -1,12 +1,12 @@
 // 縛りガチャ：ゲームのページの画面
 // どのゲームでも同じ。ちがいは games/<id>.js のデータと registry.js の色・名前・人数だけ。
 
-import { GAMES, SITE } from "../games/registry.js?v=f238db7";
-import * as E from "./engine.js?v=f238db7";
-import * as store from "./store.js?v=f238db7";
-import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=f238db7";
-import { reel, runReels, skipReels } from "./reel.js?v=f238db7";
-import { createRoomClient } from "./room.js?v=f238db7";
+import { GAMES, SITE } from "../games/registry.js?v=44f6315";
+import * as E from "./engine.js?v=44f6315";
+import * as store from "./store.js?v=44f6315";
+import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=44f6315";
+import { reel, runReels, skipReels } from "./reel.js?v=44f6315";
+import { createRoomClient } from "./room.js?v=44f6315";
 
 const gameId = document.body.dataset.game;
 const meta = GAMES.find(g => g.id === gameId);
@@ -17,6 +17,12 @@ const MAX_P = Math.min(meta.maxPlayers || meta.teamSize, E.MAX_PLAYERS); // 「�
 const MAX_T = Math.min(meta.maxTeams || 2, E.MAX_TEAMS);
 const hasRanks = Array.isArray(game.ranks) && game.ranks.length > 0;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// 絵（Codex のオリジナルだけ・どのゲームでも同じ・README の「絵」）。結果の絵は先に読んでおく（最初の結果から出るように）
+const ART = {
+  result: new URL("../img/result.webp", import.meta.url).href,
+  penalty: new URL("../img/penalty.webp", import.meta.url).href,
+};
+setTimeout(() => (new Image().src = ART.result), 1200);
 const KEY = "game:" + gameId;
 const HKEY = "history:" + gameId;
 const RKEY = "ranks:" + gameId; // 1人ずつのランク（名前と同じ順）
@@ -783,6 +789,7 @@ function renderPen() {
         "罰ゲームもセットで引く",
       ),
       h("div", { class: "pen-head-text" }, h("h2", {}, "罰ゲームもセットで引く"), h("div", { class: "panel-sub" }, cfg.on ? `条件${nCond}こ × 罰ゲーム${nPen}こから` : "オフ（縛りだけ引きます）")),
+      h("img", { class: "pen-head-art", src: ART.penalty, alt: "", width: "52", height: "52", decoding: "async", "aria-hidden": "true" }),
     ),
     cfg.on &&
       levelChips("つよさ", E.PEN_LEVELS, cfg.list.lvOff, v => {
@@ -1073,6 +1080,7 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
     penBox = h(
       "section",
       { class: "pen-box", "aria-label": "罰ゲーム" },
+      h("img", { class: "pen-art", src: ART.penalty, alt: "", width: "76", height: "76", decoding: "async", "aria-hidden": "true" }),
       h(
         "div",
         { class: "pen-inner", "data-box": "", "data-key": "pen" },
@@ -1109,6 +1117,7 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
   const sheet = h(
     "div",
     { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "res-title" },
+    h("div", { class: "sheet-art", "aria-hidden": "true" }, h("img", { src: ART.result, alt: "", decoding: "async" })),
     h(
       "div",
       { class: "sheet-head" },

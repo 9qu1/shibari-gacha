@@ -9,10 +9,13 @@
 // teamSize: 1チームの人数（ロール構成・かぶりなしはこの人数で考える）
 // maxPlayers: 「あそぶ人」に入れられる人数（カスタムマッチで全員入れる数。teamSize より多いとチームに分ける）
 // maxTeams: 分けられるチームの数の上限（2 なら「2チーム」だけ）
+// hero: 看板の絵（ページの上とトップのカード）・og: 貼ったときの画像。どちらもオリジナルの絵だけ（公式の絵は使えない・README の「絵」）
 
 export const SITE = {
   name: "縛りガチャ",
   tagline: "ゲームの縛りと罰ゲームを、ワンタップで。",
+  url: "https://9qu1.com/shibari-gacha/", // 公開している場所（共有の画像は絶対の URL がいる）
+  og: "img/ogp.jpg", // Discord などに貼ったときの画像（tools/make-images.mjs で作る）
 };
 
 export const GAMES = [
@@ -26,6 +29,8 @@ export const GAMES = [
     maxTeams: 2,
     accent: "#ff4655",
     onAccent: "#ffffff",
+    hero: "img/valorant-hero.webp", // 看板の絵（Codex のオリジナル・design/raw/hero-a.png が元）
+    og: "img/ogp-valorant.jpg",
     owner: "Riot Games",
     title: "VALORANT 縛りルーレット｜縛りガチャ（罰ゲームつき）",
     description:

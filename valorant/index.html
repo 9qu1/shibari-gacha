@@ -5,18 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>VALORANT 縛りルーレット｜縛りガチャ（罰ゲームつき）</title>
 <meta name="description" content="ヴァロの縛りをワンタップで抽選。王道の縛りも、エージェント・武器・スキルの細かい縛りも、罰ゲームとセットで決められます。10人のカスタムはランクでチーム分け、部屋を作れば結果をみんなの画面に同時に出せます。">
-<meta name="build" content="f238db7">
+<meta name="build" content="44f6315">
 <meta name="cfio-endpoint" content="https://shibari-gacha.nakamido.workers.dev">
 <meta name="theme-color" content="#0d1016">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="縛りガチャ">
 <meta property="og:title" content="VALORANT 縛りルーレット｜縛りガチャ（罰ゲームつき）">
 <meta property="og:description" content="ヴァロの縛りをワンタップで抽選。王道の縛りも、エージェント・武器・スキルの細かい縛りも、罰ゲームとセットで決められます。10人のカスタムはランクでチーム分け、部屋を作れば結果をみんなの画面に同時に出せます。">
-<meta name="twitter:card" content="summary">
+<meta property="og:url" content="https://9qu1.com/shibari-gacha/valorant/">
+<meta property="og:image" content="https://9qu1.com/shibari-gacha/img/ogp-valorant.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="../css/style.css?v=f238db7">
-<script src="../socket.io/socket.io.js?v=f238db7"></script>
-<script type="module" src="../js/app.js?v=f238db7"></script>
+<link rel="stylesheet" href="../css/style.css?v=44f6315">
+<script src="../socket.io/socket.io.js?v=44f6315"></script>
+<script type="module" src="../js/app.js?v=44f6315"></script>
 </head>
 <body data-game="valorant" style="--accent: #ff4655; --on-accent: #ffffff">
 <header class="top">
@@ -25,7 +29,8 @@
 </header>
 
 <main class="wrap">
-  <section class="hero">
+  <section class="hero has-art">
+    <div class="hero-art" aria-hidden="true"><img src="../img/valorant-hero.webp" alt="" width="1536" height="1024" decoding="async" fetchpriority="high"></div>
     <p class="hero-kicker">VALORANT の縛りルーレット</p>
     <h1 class="hero-title"><span class="hero-game">VALORANT</span> <span class="nowrap">縛りガチャ</span></h1>
     <p class="hero-lead">王道の縛りはボタン1つ。エージェント・武器・スキルを細かく決めたいときは「カスタム縛り」へ。10人までのチーム分けと、みんなの画面に結果を出す部屋もあります。</p>
@@ -37,6 +42,7 @@
 
 <footer class="foot">
   <p>VALORANT は Riot Games の商標または登録商標です。このサイトは非公式のファンツールで、Riot Games とは関係ありません。</p>
+  <p>絵はこのサイトのオリジナルです（公式の絵や素材は使っていません）。</p>
   <p>設定と結果はこの端末の中だけに保存されます。部屋を使うときだけ、名前・ランクと引いた結果を部屋の人の画面に送ります（部屋は終わると消えます）。</p>
 </footer>
 
