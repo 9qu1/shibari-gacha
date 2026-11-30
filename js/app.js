@@ -1,0 +1,1631 @@
+// 縛りガチャ：ゲームのページの画面
+// どのゲームでも同じ。ちがいは games/<id>.js のデータと registry.js の色・名前・人数だけ。
+
+import { GAMES, SITE } from "../games/registry.js?v=53deb9b";
+import * as E from "./engine.js?v=53deb9b";
+import * as store from "./store.js?v=53deb9b";
+import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=53deb9b";
+import { reel, runReels, skipReels } from "./reel.js?v=53deb9b";
+import { createRoomClient } from "./room.js?v=53deb9b";
+
+const gameId = document.body.dataset.game;
+const meta = GAMES.find(g => g.id === gameId);
+const BUILD = document.querySelector('meta[name="build"]')?.content || "dev";
+const game = (await import(`../games/${gameId}.js?v=${encodeURIComponent(BUILD)}`)).default;
+
+const MAX_P = Math.min(meta.maxPlayers || meta.teamSize, E.MAX_PLAYERS); // 「あそぶ人」の上限
+const MAX_T = Math.min(meta.maxTeams || 2, E.MAX_TEAMS);
+const hasRanks = Array.isArray(game.ranks) && game.ranks.length > 0;
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const KEY = "game:" + gameId;
+const HKEY = "history:" + gameId;
+const RKEY = "ranks:" + gameId; // 1人ずつのランク（名前と同じ順）
+
+const arr = x => (Array.isArray(x) ? x.map(v => (typeof v === "string" ? v : "")).slice(0, E.MAX_PLAYERS) : []);
+let S = E.mergeSettings(E.defaultSettings(game), store.load(KEY, null));
+S.count = E.clampInt(S.count, 1, MAX_P);
+let names = arr(store.load("names", [])); // 名前はどのゲームでも共通
+let ranks = arr(store.load(RKEY, []));
+let history = (store.load(HKEY, []) || []).filter(r => r && r.v === 1).slice(0, 20);
+
+const open = new Set(); // 「細かく」を開いているもの
+let current = null; // 表示中の結果
+let currentShared = false; // false / "url"（共有URLで開いた）/ "room"（部屋のホストの結果）
+let spinning = false;
+let teamDirty = false; // ランクを変えたあと、まだチームを分け直していない
+
+const persist = () => store.save(KEY, S);
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+const imeGuard = e => {
+  // 日本語の変換を確定する Enter で送られないように（Safari など）
+  if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) e.preventDefault();
+};
+
+function playerList() {
+  return Array.from({ length: S.count }, (_, i) => ({
+    name: String(names[i] || "").trim().slice(0, 12) || `プレイヤー${i + 1}`,
+    rank: S.rankOn && hasRanks ? E.rankIndex(game, ranks[i]) : 0,
+  }));
+}
+
+// ── チーム ─────────────────────────────────────────────
+
+/** 1チームの人数より多いときは、かならずチームに分ける */
+const teamForced = () => S.count > meta.teamSize;
+const teamOn = () => S.count >= 2 && (S.team.on || teamForced());
+function kTeams() {
+  const need = Math.ceil(S.count / meta.teamSize);
+  return Math.max(2, Math.min(Math.max(MAX_T > 2 ? S.team.k : 2, need), MAX_T, S.count));
+}
+/** いまのチーム（S.team.assign）を人数に合わせる。fresh なら分け直す（自分で決めるときは人数を合わせるだけ） */
+function ensureAssign(fresh = false) {
+  if (!teamOn()) return;
+  const k = kTeams();
+  if (S.team.how === "manual") S.team.assign = E.fitAssign(S.team.assign, S.count, k);
+  else if (fresh || !E.validAssign(S.team.assign, S.count, k)) {
+    S.team.assign = E.splitTeams(playerList(), k, S.team.how, Math.random);
+    teamDirty = false;
+  }
+  persist();
+}
+/** 引くときの設定（人数で決まるチームを入れる） */
+const drawSettings = () => ({ ...S, team: { ...S.team, on: teamOn(), k: kTeams() } });
+
+// ── 部品 ────────────────────────────────────────────────
+
+function seg(label, options, value, onPick, { cls = "" } = {}) {
+  return h(
+    "div",
+    { class: "opt " + cls },
+    label && h("div", { class: "opt-label" }, label),
+    h(
+      "div",
+      { class: "seg", role: "radiogroup", "aria-label": label || "" },
+      options.map(o =>
+        h(
+          "button",
+          { type: "button", class: "seg-btn", role: "radio", "aria-checked": String(o.v === value), onclick: () => o.v !== value && onPick(o.v) },
+          o.label,
+        ),
+      ),
+    ),
+  );
+}
+
+function sw(on, onToggle, label) {
+  return h(
+    "button",
+    { type: "button", class: "switch", role: "switch", "aria-checked": String(!!on), "aria-label": label, onclick: () => onToggle(!on) },
+    h("span", { class: "knob" }),
+  );
+}
+
+/** スイッチ＋見出し＋一言 */
+function lineOpt(on, onToggle, title, sub, { locked = false } = {}) {
+  return h(
+    "div",
+    { class: "line-opt" },
+    locked ? h("span", { class: "switch locked", "aria-hidden": "true" }, h("span", { class: "knob" })) : sw(on, onToggle, title),
+    h("div", { class: "line-opt-text" }, h("strong", {}, title), sub && h("span", {}, sub)),
+  );
+}
+
+/** むずかしさ・強さのしぼりこみ（全部は外せない） */
+function levelChips(label, levels, lvOff, onChange) {
+  return h(
+    "div",
+    { class: "opt" },
+    h("div", { class: "opt-label" }, label),
+    h(
+      "div",
+      { class: "chips" },
+      levels.map(L => {
+        const on = !lvOff.includes(L.lv);
+        return h(
+          "button",
+          {
+            type: "button",
+            class: `chip lvchip lv${L.lv}`,
+            "aria-pressed": String(on),
+            onclick: () => {
+              if (on && levels.filter(x => !lvOff.includes(x.lv)).length === 1) return toast("ひとつは残してね");
+              onChange(on ? [...lvOff, L.lv] : lvOff.filter(x => x !== L.lv));
+            },
+          },
+          L.label,
+        );
+      }),
+    ),
+  );
+}
+
+function details(key, label, body, rerender) {
+  const isOpen = open.has(key);
+  return h(
+    "div",
+    { class: "details" + (isOpen ? " open" : "") },
+    h(
+      "button",
+      {
+        type: "button",
+        class: "details-btn",
+        "aria-expanded": String(isOpen),
+        onclick: () => {
+          isOpen ? open.delete(key) : open.add(key);
+          rerender();
+        },
+      },
+      h("span", {}, label),
+      h("span", { class: "caret", "aria-hidden": "true" }, "▾"),
+    ),
+    isOpen && h("div", { class: "details-body" }, body()),
+  );
+}
+
+function rankSelect(value, onPick, label) {
+  const sel = h(
+    "select",
+    { class: "rank-sel", "aria-label": label, onchange: e => onPick(e.target.value) },
+    h("option", { value: "" }, "ランク"),
+    game.ranks.map(r => h("option", { value: r }, r)),
+  );
+  sel.value = game.ranks.includes(value) ? value : "";
+  sel.classList.toggle("empty", !sel.value);
+  sel.addEventListener("change", () => sel.classList.toggle("empty", !sel.value));
+  return sel;
+}
+
+const field = (label, input) => h("label", { class: "field" }, h("span", { class: "field-label" }, label), input);
+
+/** 候補を1つずつ入れたり外したり、自分で足したりする */
+function candEditor(def, cfg, { onChange, placeholder, mineLabel = "マイ候補", addKey }) {
+  const groups = E.groupsOf(def, cfg, mineLabel);
+  const off = new Set(cfg.off);
+  const lvOff = new Set(cfg.lvOff || []);
+  return h(
+    "div",
+    { class: "cand" },
+    groups.map(g => {
+      const ids = g.items.map(i => i.id);
+      const onCount = ids.filter(id => !off.has(id)).length;
+      const allOn = onCount === ids.length;
+      return h(
+        "div",
+        { class: "grp" + (g.mine ? " mine" : "") },
+        h(
+          "div",
+          { class: "grp-head" },
+          h("span", { class: "grp-name" }, g.label),
+          h("span", { class: "grp-count" }, `${onCount}/${ids.length}`),
+          !g.mine &&
+            h(
+              "button",
+              {
+                type: "button",
+                class: "mini",
+                onclick: () => {
+                  cfg.off = allOn ? [...new Set([...cfg.off, ...ids])] : cfg.off.filter(id => !ids.includes(id));
+                  onChange();
+                },
+              },
+              allOn ? "全部外す" : "全部入れる",
+            ),
+        ),
+        h(
+          "div",
+          { class: "chips" },
+          g.items.map(it => {
+            const on = !off.has(it.id);
+            const dim = it.lv && lvOff.has(it.lv);
+            const chip = h(
+              "button",
+              {
+                type: "button",
+                class: `chip${it.lv ? " lv" + it.lv : ""}${dim ? " dim" : ""}`,
+                "aria-pressed": String(on),
+                title: [it.d, dim ? "（むずかしさで外れています）" : ""].filter(Boolean).join(" ") || null,
+                onclick: () => {
+                  cfg.off = on ? [...cfg.off, it.id] : cfg.off.filter(x => x !== it.id);
+                  onChange();
+                },
+              },
+              E.nameOf(it),
+            );
+            if (!g.mine) return chip;
+            return h(
+              "span",
+              { class: "chip-wrap" },
+              chip,
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "chip-x",
+                  "aria-label": `「${it.t}」を消す`,
+                  onclick: () => {
+                    cfg.extra = cfg.extra.filter(x => x !== it.t);
+                    cfg.off = cfg.off.filter(x => x !== it.id);
+                    onChange();
+                  },
+                },
+                "×",
+              ),
+            );
+          }),
+        ),
+      );
+    }),
+    addForm(placeholder, addKey, t => {
+      if (cfg.extra.includes(t)) return toast("もう入っています");
+      if (cfg.extra.length >= E.MAX_EXTRA) return toast(`足せるのは${E.MAX_EXTRA}こまでです`);
+      cfg.extra = [...cfg.extra, t];
+      onChange({ refocus: addKey });
+    }),
+  );
+}
+
+function addForm(placeholder, key, onAdd) {
+  const input = h("input", {
+    type: "text",
+    maxlength: E.MAX_TEXT,
+    placeholder,
+    "aria-label": placeholder,
+    enterkeyhint: "done",
+    dataset: { add: key },
+    onkeydown: imeGuard,
+  });
+  return h(
+    "form",
+    {
+      class: "add",
+      onsubmit: e => {
+        e.preventDefault();
+        const t = input.value.trim().replace(/\s+/g, " ").slice(0, E.MAX_TEXT);
+        if (t) onAdd(t);
+      },
+    },
+    input,
+    h("button", { type: "submit", class: "btn small" }, "足す"),
+  );
+}
+
+function refocus(key) {
+  if (!key) return;
+  const el = $(`input[data-add="${key}"]`);
+  if (el) el.focus();
+}
+
+// ── あそぶ人・ランク・チーム ───────────────────────────
+
+function teamSummary() {
+  const P = playerList();
+  return E.teamsOf(S.team.assign, kTeams()).map((m, t) => {
+    const rs = m.map(i => P[i].rank).filter(Boolean);
+    const avg = rs.length ? E.rankLabel(game, Math.round(rs.reduce((a, b) => a + b, 0) / rs.length)) : "";
+    return h(
+      "li",
+      {},
+      h("span", { class: `tbadge t${t}` }, E.TEAM_SHORT[t]),
+      h("span", { class: "ts-count" }, `${m.length}人`),
+      avg && h("span", { class: "ts-avg" }, `平均 ${avg}`),
+      h("span", { class: "ts-names" }, m.map(i => P[i].name).join("・")),
+    );
+  });
+}
+
+function renderPlayers() {
+  const el = $("#p-players");
+  clear(el);
+  const n = S.count;
+  const on = teamOn();
+  if (on) ensureAssign();
+  const k = on ? kTeams() : 0;
+  const manual = on && S.team.how === "manual";
+  const changedCount = v => {
+    S.count = v;
+    if (teamOn()) ensureAssign(S.team.how !== "manual");
+    persist();
+    renderAll();
+  };
+
+  const playerRow = i => {
+    const t = on ? S.team.assign[i] : -1;
+    const badge =
+      on &&
+      (manual
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: `tbadge t${t}`,
+              "aria-label": `${i + 1}人目のチーム（いま${E.TEAM_NAMES[t]}）。押すと次のチームへ`,
+              onclick: () => {
+                S.team.assign[i] = (S.team.assign[i] + 1) % k;
+                persist();
+                renderPlayers();
+                renderCta();
+              },
+            },
+            E.TEAM_SHORT[t],
+          )
+        : h("span", { class: `tbadge t${t}`, title: E.TEAM_NAMES[t] }, E.TEAM_SHORT[t]));
+    return h(
+      "div",
+      { class: "pl" },
+      badge,
+      h("input", {
+        type: "text",
+        maxlength: 12,
+        value: names[i] || "",
+        placeholder: `プレイヤー${i + 1}`,
+        "aria-label": `${i + 1}人目の名前`,
+        oninput: e => {
+          names[i] = e.target.value;
+          store.save("names", names);
+        },
+      }),
+      S.rankOn &&
+        hasRanks &&
+        rankSelect(
+          ranks[i] || "",
+          v => {
+            ranks[i] = v;
+            store.save(RKEY, ranks);
+            if (on && S.team.how === "balance") {
+              teamDirty = true;
+              renderPlayers();
+            }
+          },
+          `${i + 1}人目のランク`,
+        ),
+    );
+  };
+
+  add(el, 
+    h("div", { class: "panel-head" }, h("h2", {}, "あそぶ人"), h("span", { class: "panel-sub" }, n === 1 ? "ソロ" : on ? `${n}人・${k}チーム` : `${n}人で`)),
+    seg(
+      "",
+      range(1, MAX_P).map(v => ({ v, label: `${v}人` })),
+      n,
+      changedCount,
+      { cls: "count-seg" + (MAX_P > 5 ? " grid5" : "") },
+    ),
+    n === 1 && h("p", { class: "hint" }, `友だちとやるときは人数を増やすと、1人ずつ別の縛りや、罰ゲームを受ける人も決められます。${MAX_P > meta.teamSize ? `${MAX_P}人までのカスタムはチームにも分けられます。` : ""}`),
+    n > 1 && [
+      hasRanks &&
+        lineOpt(
+          S.rankOn,
+          v => {
+            S.rankOn = v;
+            if (on && S.team.how === "balance") ensureAssign(true);
+            persist();
+            renderAll();
+          },
+          "ランクも入れる",
+          "チーム分けとハンデに使います",
+        ),
+      h("div", { class: "names" + (S.rankOn && hasRanks ? " with-rank" : "") + (on ? " with-team" : "") }, range(0, n - 1).map(playerRow)),
+      h(
+        "div",
+        { class: "team-box" },
+        lineOpt(
+          on,
+          v => {
+            S.team.on = v;
+            if (v) ensureAssign(S.team.how !== "manual");
+            persist();
+            renderAll();
+          },
+          "チームに分ける",
+          teamForced() ? `${meta.teamSize}人より多いので、チームに分けます` : "カスタムマッチのチーム戦などに",
+          { locked: teamForced() },
+        ),
+        on && [
+          seg(
+            "分け方",
+            [
+              { v: "balance", label: "ランクで平ら" },
+              { v: "random", label: "ランダム" },
+              { v: "manual", label: "自分で決める" },
+            ],
+            S.team.how,
+            v => {
+              S.team.how = v;
+              ensureAssign(v !== "manual");
+              persist();
+              renderAll();
+            },
+          ),
+          MAX_T > 2 &&
+            S.count >= 3 &&
+            seg(
+              "チームの数",
+              range(Math.max(2, Math.ceil(S.count / meta.teamSize)), Math.min(MAX_T, S.count)).map(v => ({ v, label: `${v}チーム` })),
+              k,
+              v => {
+                S.team.k = v;
+                ensureAssign(S.team.how !== "manual");
+                persist();
+                renderAll();
+              },
+            ),
+          S.team.how === "balance" && !(S.rankOn && hasRanks) && h("p", { class: "hint" }, hasRanks ? "「ランクも入れる」をオンにすると、ランクの平均がそろうように分けます（いまは人数だけそろえてランダム）。" : "人数だけそろえて分けます。"),
+          manual && h("p", { class: "hint" }, "名前の左の A・B を押すと、チームが入れかわります。"),
+          teamDirty && S.team.how === "balance" && h("p", { class: "hint warn" }, "ランクが変わりました。次に引くときに平らに分け直します（いま見るなら下のボタン）。"),
+          h("ul", { class: "team-sum", "aria-label": "いまのチーム" }, teamSummary()),
+          h(
+            "div",
+            { class: "row-btns" },
+            h("button", { type: "button", class: "btn ghost small", onclick: () => doDraw("teams") }, manual ? "このチームを発表する" : "チームを分け直す"),
+          ),
+        ],
+      ),
+      S.rankOn &&
+        hasRanks &&
+        lineOpt(
+          S.handicap,
+          v => {
+            S.handicap = v;
+            persist();
+            renderAll();
+          },
+          "ランクでハンデ",
+          "ランクが高い人ほどきつい縛り（配り方が「1人ずつ」のとき）",
+        ),
+    ],
+  );
+}
+
+// ── 王道 / カスタム ────────────────────────────────────
+
+const DEAL_LABEL = { same: "全員おなじ", team: "チームごと", each: "1人ずつ" };
+const shownDeal = d => (d === "team" && !teamOn() ? "same" : d);
+
+function renderMode() {
+  const el = $("#p-mode");
+  clear(el);
+  const customHint = game.sections.slice(0, 3).map(s => s.label).join("・") + "を細かく";
+  const tab = (v, title, sub) =>
+    h(
+      "button",
+      {
+        type: "button",
+        role: "tab",
+        class: "mode-tab",
+        "aria-selected": String(S.mode === v),
+        onclick: () => {
+          if (S.mode === v) return;
+          S.mode = v;
+          persist();
+          renderMode();
+          renderCta();
+        },
+      },
+      h("span", { class: "mode-title" }, title),
+      h("span", { class: "mode-sub" }, sub),
+    );
+  add(el, 
+    h("div", { class: "mode-tabs", role: "tablist", "aria-label": "縛りの決め方" }, tab("classic", "王道縛り", "おすすめから引く"), tab("custom", "カスタム縛り", customHint)),
+    S.mode === "classic" ? classicBody() : customBody(),
+  );
+}
+
+function handicapNote(deal) {
+  if (!(S.rankOn && S.handicap && hasRanks) || S.count < 2) return null;
+  return deal === "each"
+    ? h("p", { class: "hint" }, "ランクでハンデ: 1人ずつの縛りのむずかしさは、ランクで決まります（ランクが高いほど鬼）。")
+    : h("p", { class: "hint warn" }, "ランクでハンデは、配り方が「1人ずつ」のときに効きます。");
+}
+
+function classicBody() {
+  const cfg = S.classic;
+  const def = E.classicDef(game);
+  const changed = opts => {
+    persist();
+    renderMode();
+    renderCta();
+    refocus(opts && opts.refocus);
+  };
+  const n = E.candidates(def, cfg).length;
+  const deal = shownDeal(cfg.deal);
+  return h(
+    "div",
+    { class: "mode-body" },
+    levelChips("むずかしさ", E.LEVELS, cfg.lvOff, v => {
+      cfg.lvOff = v;
+      changed();
+    }),
+    seg(
+      "縛りの数",
+      range(1, E.MAX_COUNT).map(v => ({ v, label: `${v}つ` })),
+      cfg.count,
+      v => {
+        cfg.count = v;
+        changed();
+      },
+    ),
+    S.count > 1 &&
+      seg(
+        "配り方",
+        [
+          { v: "same", label: "全員おなじ" },
+          teamOn() && { v: "team", label: "チームごと" },
+          { v: "each", label: "1人ずつ" },
+        ].filter(Boolean),
+        deal,
+        v => {
+          cfg.deal = v;
+          changed();
+        },
+      ),
+    handicapNote(deal),
+    details(`classic`, `候補を見る・外す（${n} / ${E.totalOf(def, cfg)}）`, () => candEditor(def, cfg, { onChange: changed, placeholder: "自分の縛りを足す（例：毎ラウンド叫ぶ）", mineLabel: "マイ縛り", addKey: "classic" }), () => renderMode()),
+  );
+}
+
+function secSummary(sec, cfg) {
+  const unit = sec.unit || "こ";
+  const multi = S.count > 1;
+  const deal = shownDeal(cfg.deal);
+  const parts = [`${E.totalOf(sec, cfg)}${unit}中${E.candidates(sec, cfg).length}${unit}`];
+  if (multi) parts.push(DEAL_LABEL[deal]);
+  if (multi && deal === "each") parts.push(cfg.unique ? "かぶりなし" : "かぶりあり");
+  if ((sec.max || 1) > 1) parts.push(`${cfg.count}つずつ`);
+  if (multi && deal === "each" && sec.comps && cfg.comp > 0 && sec.comps[cfg.comp]) parts.push(sec.comps[cfg.comp].label);
+  return parts.join("・");
+}
+
+function customBody() {
+  const anyEachLv = game.sections.some(s => s.levels && S.sec[s.id].on && shownDeal(S.sec[s.id].deal) === "each");
+  return h(
+    "div",
+    { class: "mode-body" },
+    h("p", { class: "hint" }, "引きたい項目をオンに。「細かく」で候補・配り方・かぶりを決められます。"),
+    handicapNote(anyEachLv ? "each" : "same"),
+    game.sections.map(sec => secBlock(sec)),
+  );
+}
+
+function secBlock(sec) {
+  const cfg = S.sec[sec.id];
+  const key = "sec:" + sec.id;
+  const isOpen = open.has(key);
+  const multi = S.count > 1;
+  const deal = shownDeal(cfg.deal);
+  const changed = opts => {
+    persist();
+    renderMode();
+    renderCta();
+    refocus(opts && opts.refocus);
+  };
+  const toggleOpen = () => {
+    isOpen ? open.delete(key) : open.add(key);
+    renderMode();
+  };
+  return h(
+    "div",
+    { class: "sec" + (cfg.on ? " on" : "") },
+    h(
+      "div",
+      { class: "sec-row" },
+      sw(
+        cfg.on,
+        v => {
+          cfg.on = v;
+          changed();
+        },
+        sec.label,
+      ),
+      h(
+        "button",
+        { type: "button", class: "sec-main", "aria-expanded": String(isOpen), onclick: toggleOpen },
+        h("span", { class: "sec-title" }, h("span", { class: "sec-icon", "aria-hidden": "true" }, sec.icon || "・"), sec.label),
+        h("span", { class: "sec-sum" }, secSummary(sec, cfg)),
+      ),
+      h("button", { type: "button", class: "more", "aria-expanded": String(isOpen), onclick: toggleOpen }, "細かく", h("span", { class: "caret", "aria-hidden": "true" }, "▾")),
+    ),
+    isOpen &&
+      h(
+        "div",
+        { class: "sec-detail" },
+        sec.hint && h("p", { class: "hint" }, sec.hint),
+        multi &&
+          seg(
+            "配り方",
+            [{ v: "each", label: "1人ずつ" }, teamOn() && { v: "team", label: "チームごと" }, { v: "same", label: "全員おなじ" }].filter(Boolean),
+            deal,
+            v => {
+              cfg.deal = v;
+              changed();
+            },
+          ),
+        multi &&
+          deal === "each" &&
+          seg(
+            teamOn() ? "かぶり（チームの中で）" : "かぶり",
+            [
+              { v: true, label: "なし" },
+              { v: false, label: "あり" },
+            ],
+            cfg.unique,
+            v => {
+              cfg.unique = v;
+              changed();
+            },
+          ),
+        (sec.max || 1) > 1 &&
+          seg(
+            "1回で引く数",
+            range(1, Math.min(sec.max, E.MAX_COUNT)).map(v => ({ v, label: `${v}つ` })),
+            cfg.count,
+            v => {
+              cfg.count = v;
+              changed();
+            },
+          ),
+        sec.comps &&
+          multi &&
+          deal === "each" &&
+          h(
+            "div",
+            { class: "opt" },
+            h("div", { class: "opt-label" }, teamOn() ? "構成（チームごと）" : "構成"),
+            h(
+              "div",
+              { class: "chips" },
+              sec.comps.map((c, i) =>
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "chip pick",
+                    role: "radio",
+                    "aria-checked": String(cfg.comp === i),
+                    "aria-pressed": String(cfg.comp === i),
+                    onclick: () => {
+                      cfg.comp = i;
+                      changed();
+                    },
+                  },
+                  c.label,
+                ),
+              ),
+            ),
+          ),
+        sec.levels &&
+          levelChips("むずかしさ", E.LEVELS, cfg.lvOff, v => {
+            cfg.lvOff = v;
+            changed();
+          }),
+        candEditor(sec, cfg, { onChange: changed, placeholder: `${sec.label}の候補を足す`, addKey: key }),
+      ),
+  );
+}
+
+// ── 罰ゲーム ───────────────────────────────────────────
+
+function renderPen() {
+  const el = $("#p-pen");
+  clear(el);
+  const cfg = S.pen;
+  const cDef = E.condDef(game);
+  const pDef = E.penDef(game);
+  const nCond = E.candidates(cDef, cfg.cond).length;
+  const nPen = E.candidates(pDef, cfg.list).length;
+  const changed = opts => {
+    persist();
+    renderPen();
+    renderCta();
+    refocus(opts && opts.refocus);
+  };
+  el.classList.toggle("off", !cfg.on);
+  add(el, 
+    h(
+      "div",
+      { class: "panel-head pen-head" },
+      sw(
+        cfg.on,
+        v => {
+          cfg.on = v;
+          changed();
+        },
+        "罰ゲームもセットで引く",
+      ),
+      h("div", { class: "pen-head-text" }, h("h2", {}, "罰ゲームもセットで引く"), h("div", { class: "panel-sub" }, cfg.on ? `条件${nCond}こ × 罰ゲーム${nPen}こから` : "オフ（縛りだけ引きます）")),
+    ),
+    cfg.on &&
+      levelChips("つよさ", E.PEN_LEVELS, cfg.list.lvOff, v => {
+        cfg.list.lvOff = v;
+        changed();
+      }),
+    cfg.on &&
+      details(
+        "pen",
+        "条件と罰ゲームを細かく",
+        () => [
+          h("h3", { class: "sub-title" }, "どんなときに？（条件）"),
+          candEditor(cDef, cfg.cond, { onChange: changed, placeholder: "条件を足す（例：一番ヘッドショットが少ない人）", mineLabel: "マイ条件", addKey: "cond" }),
+          h("h3", { class: "sub-title" }, "なにをする？（罰ゲーム）"),
+          candEditor(pDef, cfg.list, { onChange: changed, placeholder: "罰ゲームを足す（例：好きな人の名前を叫ぶ）", mineLabel: "マイ罰ゲーム", addKey: "pen" }),
+        ],
+        () => renderPen(),
+      ),
+    h("div", { class: "row-btns" }, h("button", { type: "button", class: "btn ghost", onclick: () => doDraw("penalty") }, "罰ゲームだけ引く")),
+  );
+}
+
+// ── さっきの結果 ───────────────────────────────────────
+
+const MODE_LABEL = { classic: "王道縛り", custom: "カスタム縛り", penalty: "罰ゲーム", teams: "チーム分け" };
+const MODE_SHORT = { classic: "王道", custom: "カスタム", penalty: "罰", teams: "チーム" };
+
+function summaryOf(r) {
+  if (r.mode === "teams") return `チーム分け・${r.players.length}人`;
+  const teamCards = (r.teams || []).flatMap(t => t.cards);
+  const first = r.cards[0] || teamCards[0] || r.each.flatMap(p => p.rows)[0];
+  const main = first ? (first.kind === "classic" ? (first.t ?? first.items.map(i => i.t).join("・")) : first.items.map(i => i.t).join("・")) : r.pen ? r.pen.pen.t : "（なし）";
+  const more = r.cards.length + teamCards.length + (r.players.length > 1 ? 0 : r.each[0]?.rows.length || 0) - 1;
+  return main + (more > 0 ? ` ほか${more}こ` : "") + (r.players.length > 1 ? `・${r.players.length}人` : "");
+}
+
+function fmtTime(at) {
+  const d = new Date(at);
+  const now = new Date();
+  const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return d.toDateString() === now.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+}
+
+function renderHist() {
+  const el = $("#p-hist");
+  clear(el);
+  el.hidden = !history.length;
+  if (!history.length) return;
+  add(el, 
+    h(
+      "div",
+      { class: "panel-head" },
+      h("h2", {}, "さっきの結果"),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "mini",
+          onclick: () => {
+            history = [];
+            store.save(HKEY, history);
+            renderHist();
+          },
+        },
+        "消す",
+      ),
+    ),
+    h(
+      "ol",
+      { class: "hist" },
+      history.slice(0, 10).map(r =>
+        h(
+          "li",
+          {},
+          h(
+            "button",
+            { type: "button", class: "hist-btn", onclick: () => openResult(r, { animate: false }) },
+            h("span", { class: "hist-time" }, fmtTime(r.at)),
+            h("span", { class: "hist-mode" }, MODE_SHORT[r.mode] || "王道"),
+            h("span", { class: "hist-main" }, summaryOf(r)),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+function pushHistory(res) {
+  history = [res, ...history.filter(r => r.at !== res.at)].slice(0, 20);
+  store.save(HKEY, history);
+  renderHist();
+}
+
+// ── 下のボタン ─────────────────────────────────────────
+
+function renderCta() {
+  const bits = [];
+  if (S.mode === "classic") bits.push(`王道縛り ${S.classic.count}つ`);
+  else {
+    const on = game.sections.filter(s => S.sec[s.id].on).map(s => s.label);
+    bits.push(!on.length ? "項目なし" : on.length <= 2 ? on.join("・") : `カスタム ${on.length}項目`);
+  }
+  bits.push(S.count === 1 ? "ソロ" : teamOn() ? `${S.count}人・${kTeams()}チーム` : `${S.count}人`);
+  if (S.pen.on) bits.push("罰ゲームつき");
+  const inRoom = room.seat && room.view && room.isHost();
+  if (inRoom) bits.unshift("部屋に出す");
+  $("#draw-sub").textContent = bits.join("・");
+  $("#draw").classList.toggle("in-room", !!inRoom);
+}
+
+// ── 結果 ───────────────────────────────────────────────
+
+const LV_LABEL = { 1: "ゆるめ", 2: "ふつう", 3: "鬼" };
+const PEN_LV_LABEL = { 1: "ゆるめ", 2: "ふつう", 3: "きつめ" };
+
+function poolFor(kind, secId) {
+  if (kind === "classic") return E.candidates(E.classicDef(game), S.classic).map(c => E.nameOf(c));
+  if (kind === "pen") return E.candidates(E.penDef(game), S.pen.list).map(c => c.t);
+  if (kind === "cond") return E.candidates(E.condDef(game), S.pen.cond).map(c => c.t);
+  const sec = E.findSec(game, secId);
+  return sec ? E.candidates(sec, S.sec[secId] || E.defaultSectionCfg(sec)).map(c => c.t) : [];
+}
+
+/** 部屋のホストなら、いまの結果を部屋の全員に出す */
+function broadcast(type, keys = []) {
+  if (!room.seat || !room.isHost() || !current || currentShared) return;
+  room.show(current, { type, keys });
+}
+
+function rerollBtn(label, fn, key) {
+  if (currentShared) return null;
+  return h(
+    "button",
+    {
+      type: "button",
+      class: "reroll",
+      "aria-label": label,
+      title: label,
+      dataset: { key },
+      onclick: e => {
+        e.stopPropagation();
+        if (spinning) return;
+        if (room.seat && room.isHost() && !room.connected) return toast("📡 つながってから、もう一度押してね");
+        if (!fn()) return toast("ほかの候補がありません");
+        saveCurrent();
+        renderResult({ animateKeys: [key] });
+        broadcast("keys", [key]);
+      },
+    },
+    "↻",
+  );
+}
+
+function saveCurrent() {
+  if (!current || currentShared) return;
+  const i = history.findIndex(r => r.at === current.at);
+  if (i >= 0) {
+    history[i] = current;
+    store.save(HKEY, history);
+    renderHist();
+  }
+}
+
+function classicCard(c, key, onReroll) {
+  const title = reel(h("div", { class: "r-title" }), c.t, poolFor("classic"));
+  const btn = onReroll && rerollBtn("この縛りだけ引き直す", onReroll, key);
+  return h(
+    "article",
+    { class: `r-card lv${c.lv || 0}`, "data-box": "", "data-key": key },
+    h("div", { class: "r-top" }, c.lv ? h("span", { class: `lv-badge lv${c.lv}` }, LV_LABEL[c.lv]) : h("span", { class: "lv-badge mine" }, "マイ縛り"), btn),
+    title,
+    c.d && h("p", { class: "r-desc" }, c.d),
+  );
+}
+
+function secCard(label, items, secId, key, onReroll) {
+  const text = items.map(i => i.t).join("・");
+  const btn = onReroll && rerollBtn(`${label}だけ引き直す`, onReroll, key);
+  return h(
+    "article",
+    { class: "r-card sec-card", "data-box": "", "data-key": key },
+    h("div", { class: "r-top" }, h("span", { class: "r-label" }, label), btn),
+    reel(h("div", { class: "r-title" }), text, poolFor("sec", secId)),
+    items.some(i => i.dup) && h("p", { class: "r-desc" }, "※ 候補が足りないので、ほかの人とかぶっています"),
+  );
+}
+
+function renderResult({ animate = false, animateKeys = null, animateWho = false } = {}) {
+  const res = current;
+  const ov = $("#overlay");
+  clear(ov);
+  const solo = res.players.length === 1;
+  const ro = !!currentShared; // 共有された結果・部屋のホストの結果は見るだけ
+  const inRoomView = currentShared === "room";
+  const rankOf = i => (res.ranks && res.ranks[i]) || "";
+
+  const cardOf = (c, key, fn) => (c.kind === "classic" ? classicCard(c, key, fn) : secCard(c.label, c.items, c.sec, key, fn));
+  const cards = [];
+  res.cards.forEach((c, i) => cards.push(cardOf(c, "c" + i, ro ? null : () => E.rerollCard(game, S, res, i, Math.random))));
+  if (solo && res.each[0]) {
+    res.each[0].rows.forEach((r, j) => {
+      const key = `p0-${j}`;
+      const fn = ro ? null : () => E.rerollRow(game, S, res, 0, j, Math.random);
+      if (r.kind === "classic") r.items.forEach(c => cards.push(classicCard(c, key, fn)));
+      else cards.push(secCard(r.label, r.items, r.sec, key, fn));
+    });
+  }
+
+  const personBox = pi => {
+    const p = res.each[pi];
+    return h(
+      "div",
+      { class: "person" },
+      h("div", { class: "p-name" }, p.name, rankOf(pi) && h("span", { class: "p-rank" }, rankOf(pi))),
+      p.rows.map((r, j) => {
+        const key = `p${pi}-${j}`;
+        const btn = ro ? null : rerollBtn(`${p.name}の${r.label}を引き直す`, () => E.rerollRow(game, S, res, pi, j, Math.random), key);
+        const text = r.items.map(i => i.t).join("・");
+        return h(
+          "div",
+          { class: "p-row" + (r.kind === "classic" ? " classic" : ""), "data-box": "", "data-key": key },
+          h("span", { class: "p-label" }, r.label),
+          h(
+            "span",
+            { class: "p-val" },
+            reel(h("span", { class: "p-text" }), text, poolFor(r.kind === "classic" ? "classic" : "sec", r.sec)),
+            r.kind === "classic" && r.items.some(i => i.d) && h("span", { class: "p-desc" }, r.items.map(i => i.d).filter(Boolean).join(" ／ ")),
+            r.items.some(i => i.dup) && h("span", { class: "p-desc" }, "※ 候補が足りずかぶり"),
+          ),
+          btn,
+        );
+      }),
+    );
+  };
+
+  let teamBlocks = null;
+  let people = null;
+  if (res.teams) {
+    teamBlocks = res.teams.map((t, ti) => {
+      if (!t.members.length) return null;
+      const withRows = t.members.some(i => res.each[i].rows.length);
+      return h(
+        "section",
+        { class: `r-block team-block t${ti}` },
+        h(
+          "h3",
+          { class: "team-title" },
+          h("span", { class: `tbadge t${ti}` }, E.TEAM_SHORT[ti] || "?"),
+          h("span", { class: "team-name" }, t.name),
+          h("span", { class: "team-meta" }, `${t.members.length}人` + (t.avg ? `・平均 ${t.avg}` : "")),
+        ),
+        t.cards.length > 0 && h("div", { class: "r-cards" }, t.cards.map((c, i) => cardOf(c, `t${ti}c${i}`, ro ? null : () => E.rerollCard(game, S, res, i, Math.random, ti)))),
+        withRows
+          ? h("div", { class: "people" }, t.members.map(personBox))
+          : h(
+              "div",
+              { class: "members" },
+              t.members.map((i, j) =>
+                h("span", { class: "member", "data-box": "", "data-key": `t${ti}m${j}` }, reel(h("span", { class: "m-name" }), res.players[i], res.players), rankOf(i) && h("span", { class: "m-rank" }, rankOf(i))),
+              ),
+            ),
+      );
+    });
+  } else if (!solo && res.each.some(p => p.rows.length)) {
+    people = res.each.map((_, pi) => personBox(pi));
+  }
+
+  let penBox = null;
+  if (res.pen) {
+    const btn = ro ? null : rerollBtn("罰ゲームを引き直す", () => E.rerollPenalty(game, S, res, Math.random), "pen");
+    const who = h("div", { class: "who" });
+    if (res.pen.who) who.append(h("span", {}, "受ける人："), reel(h("strong", { class: "who-name" }), res.pen.who, res.players));
+    penBox = h(
+      "section",
+      { class: "pen-box", "aria-label": "罰ゲーム" },
+      h(
+        "div",
+        { class: "pen-inner", "data-box": "", "data-key": "pen" },
+        h("div", { class: "r-top" }, h("span", { class: "pen-tag" }, "罰ゲーム"), res.pen.pen.lv ? h("span", { class: `lv-badge lv${res.pen.pen.lv}` }, PEN_LV_LABEL[res.pen.pen.lv]) : null, btn),
+        reel(h("div", { class: "pen-cond" }), res.pen.cond.t, poolFor("cond")),
+        h("div", { class: "pen-arrow", "aria-hidden": "true" }, "▼"),
+        reel(h("div", { class: "pen-text" }), res.pen.pen.t, poolFor("pen")),
+        who,
+        !solo &&
+          !ro &&
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn small ghost who-btn",
+              onclick: e => {
+                if (spinning) return;
+                if (room.seat && room.isHost() && !room.connected) return toast("📡 つながってから、もう一度押してね");
+                e.currentTarget.textContent = "受ける人を引き直す";
+                const ps = res.players;
+                res.pen.who = ps[Math.floor(Math.random() * ps.length)];
+                saveCurrent();
+                spinWho(who, res);
+                broadcast("who");
+              },
+            },
+            res.pen.who ? "受ける人を引き直す" : "受ける人をルーレットで決める",
+          ),
+      ),
+    );
+  }
+
+  const roomCode = inRoomView && room.view ? room.view.code : "";
+  const sheet = h(
+    "div",
+    { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "res-title" },
+    h(
+      "div",
+      { class: "sheet-head" },
+      h(
+        "div",
+        {},
+        h("div", { class: "sheet-kicker" }, `${meta.name}・${MODE_LABEL[res.mode] || "王道縛り"}${roomCode ? `・部屋 ${roomCode}` : ""}`),
+        h("h2", { id: "res-title" }, inRoomView ? "ホストが引いた結果" : ro ? "共有された結果" : res.mode === "teams" ? "チーム分け" : "抽選結果"),
+      ),
+      h("button", { type: "button", class: "icon-btn", "aria-label": "閉じる", onclick: closeResult }, "×"),
+    ),
+    res.notes.length > 0 && h("ul", { class: "notes" }, res.notes.map(n => h("li", {}, n))),
+    cards.length > 0 && h("section", { class: "r-block" }, h("h3", { class: "r-block-title" }, solo ? "縛り" : "全員の縛り"), h("div", { class: "r-cards" }, cards)),
+    teamBlocks,
+    people && h("section", { class: "r-block" }, h("h3", { class: "r-block-title" }, "ひとりずつ"), h("div", { class: "people" }, people)),
+    penBox,
+    h(
+      "div",
+      { class: "sheet-foot" },
+      inRoomView
+        ? h("button", { type: "button", class: "btn primary", onclick: () => closeResult() }, "閉じる")
+        : ro
+          ? h("button", { type: "button", class: "btn primary", onclick: () => closeResult() }, "自分でも引く")
+          : h("button", { type: "button", class: "btn primary", onclick: () => doDraw(res.mode) }, res.mode === "teams" ? (S.team.how === "manual" ? "閉じる" : "もう一回分ける") : "もう一回引く"),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn",
+          onclick: async () => toast((await copyText(E.resultText(res, meta.name, SITE.name))) ? "コピーしました。Discord などにそのまま貼れます" : "コピーできませんでした"),
+        },
+        "結果をコピー",
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn",
+          onclick: async () => {
+            const url = location.origin + location.pathname + "#r=" + E.encodeResult(res);
+            toast((await copyText(url)) ? "結果のURLをコピーしました" : "コピーできませんでした");
+          },
+        },
+        "URLで共有",
+      ),
+    ),
+    !ro && res.mode !== "teams" && h("p", { class: "sheet-tip" }, room.seat && room.isHost() ? "↻ でその項目だけ引き直せます（部屋の全員の画面も変わります）" : "↻ でその項目だけ引き直せます"),
+  );
+  ov.append(sheet);
+
+  // 回す
+  const boxes = $$("[data-box]", sheet);
+  let targets;
+  if (animateKeys) targets = boxes.filter(b => animateKeys.includes(b.dataset.key));
+  else if (animate) targets = boxes;
+  else targets = [];
+  const els = targets.flatMap(b => $$(".reel", b));
+  if (els.length) {
+    spinning = true;
+    sheet.classList.add("is-spinning");
+    runReels(els, { base: animateKeys ? 550 : 750, step: animateKeys ? 160 : res.players.length > 5 ? 110 : 230, fast: S.fast || reduceMotion }).then(() => {
+      spinning = false;
+      sheet.classList.remove("is-spinning");
+    });
+  }
+  if (animateWho && res.pen && res.pen.who) spinWho($(".who", sheet), res);
+}
+
+/** 受ける人のルーレット */
+function spinWho(who, res) {
+  if (!who) return;
+  clear(who);
+  const nameEl = reel(h("strong", { class: "who-name" }), res.pen.who, res.players);
+  who.append(h("span", {}, "受ける人："), nameEl);
+  spinning = true;
+  runReels([nameEl], { base: 1400, fast: S.fast || reduceMotion }).then(() => (spinning = false));
+}
+
+function openResult(res, { animate = true, shared = false, animateKeys = null, animateWho = false } = {}) {
+  current = res;
+  currentShared = shared;
+  const ov = $("#overlay");
+  const wasOpen = !ov.hidden;
+  renderResult({ animate: animate && !animateKeys, animateKeys, animateWho });
+  ov.hidden = false;
+  document.body.classList.add("lock");
+  if (!wasOpen) ov.scrollTop = 0;
+  else if (!animateKeys && !animateWho) ov.scrollTo({ top: 0, behavior: "smooth" });
+  if (!wasOpen) $(".sheet .btn.primary", ov)?.focus({ preventScroll: true });
+}
+
+function closeResult() {
+  skipReels();
+  spinning = false;
+  $("#overlay").hidden = true;
+  document.body.classList.remove("lock");
+  if (location.hash) history_replace();
+  currentShared = false;
+  const back = document.body.classList.contains("guest") ? $("#p-room button") : $("#draw");
+  back && back.focus({ preventScroll: true });
+}
+
+function history_replace() {
+  window.history.replaceState(null, "", location.pathname + location.search);
+}
+
+function doDraw(mode = S.mode) {
+  if (spinning) {
+    skipReels();
+    return;
+  }
+  if (room.seat && room.view && !room.isHost()) return toast("引けるのはホストだけです");
+  if (room.seat && !room.connected) return toast("📡 つながってから、もう一度押してね");
+  if (mode === "teams" && S.count < 2) return toast("チームに分けるのは2人からです");
+  if (mode !== "teams" && teamOn() && teamDirty && S.team.how === "balance") ensureAssign(true);
+  const DS = drawSettings();
+  if (mode === "teams") DS.team.on = true;
+  const res = E.drawAll(game, DS, playerList(), Math.random, mode);
+  if (E.isEmpty(res)) {
+    toast(res.notes[0] || "引けるものがありません");
+    return;
+  }
+  if (res.teams) {
+    S.team.assign = E.assignOf(res);
+    teamDirty = false;
+    persist();
+    renderPlayers();
+  }
+  if (location.hash) history_replace();
+  pushHistory(res);
+  openResult(res, { animate: true });
+  broadcast("all");
+}
+
+// ── 部屋（ホストが引いた結果を、部屋の全員の画面に同時に出す） ──
+
+let roomForm = null; // null / "create" / "join"
+let joinCode = "";
+let roomBusy = false;
+let roomKey = "";
+let lastSeq = -1; // 部屋で最後に見た結果の番号（-1 = 入ってからまだ部屋の様子が届いていない）
+let wasGuest = false;
+
+const myName = () => String(store.load("me-name", "") || names[0] || "").slice(0, 12);
+const myRank = () => {
+  const r = store.load("me-rank:" + gameId, "");
+  return hasRanks && game.ranks.includes(r) ? r : "";
+};
+const cleanQuery = () => {
+  if (location.search) window.history.replaceState(null, "", location.pathname + location.hash);
+};
+
+const room = createRoomClient({
+  gameId,
+  onState: v => {
+    const host = v.hostId === v.you;
+    const first = lastSeq < 0;
+    const fresh = v.seq > lastSeq;
+    lastSeq = v.seq;
+    document.body.classList.toggle("guest", !host);
+    if (host && wasGuest) {
+      toast("あなたがホストになりました。引いた結果が部屋の全員に出ます");
+      renderAll();
+    }
+    wasGuest = !host;
+    renderRoom();
+    renderCta();
+    if (!host && fresh && !first && v.result) showRoomResult(v.result, v.anim || { type: "all" });
+  },
+  onLeft: msg => {
+    document.body.classList.remove("guest");
+    wasGuest = false;
+    lastSeq = -1;
+    roomForm = null;
+    if (currentShared === "room") closeResult();
+    renderRoom(true);
+    renderCta();
+    if (msg) toast(msg);
+  },
+});
+
+/** ホストの結果を出す（部屋の人の画面） */
+function showRoomResult(raw, anim) {
+  const res = E.cleanResult(raw);
+  if (!res) return;
+  const ov = $("#overlay");
+  const same = !ov.hidden && currentShared === "room" && current && current.at === res.at;
+  if (spinning) skipReels();
+  pushHistory(res);
+  if (same) {
+    current = res;
+    if (anim.type === "keys") return renderResult({ animateKeys: anim.keys });
+    if (anim.type === "who") return renderResult({ animateWho: true });
+    if (anim.type === "none") return renderResult({});
+  }
+  openResult(res, { animate: anim.type === "all", shared: "room", animateKeys: anim.type === "keys" ? anim.keys : null, animateWho: anim.type === "who" });
+}
+
+function importMembers(v) {
+  const list = v.members.slice(0, MAX_P);
+  names = list.map(m => m.name);
+  ranks = list.map(m => (hasRanks && game.ranks.includes(m.rank) ? m.rank : ""));
+  store.save("names", names);
+  store.save(RKEY, ranks);
+  S.count = Math.max(1, list.length);
+  if (ranks.some(Boolean)) S.rankOn = true;
+  if (teamOn()) ensureAssign(S.team.how !== "manual");
+  persist();
+  renderAll();
+  toast(v.members.length > MAX_P ? `先に入った${MAX_P}人を「あそぶ人」にしました` : `部屋の${list.length}人を「あそぶ人」にしました`);
+  $("#p-players").scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+}
+
+function memberList(v) {
+  const host = v.hostId === v.you;
+  return h(
+    "ul",
+    { class: "mem-list", id: "room-members", "aria-label": "部屋にいる人" },
+    v.members.map(m =>
+      h(
+        "li",
+        { class: "mem" + (m.on ? " on" : m.away ? " away" : " wait") },
+        h("span", { class: "mem-dot", "aria-hidden": "true" }),
+        h("span", { class: "mem-name" }, m.name),
+        m.rank && h("span", { class: "mem-rank" }, m.rank),
+        m.id === v.hostId && h("span", { class: "mem-tag" }, "ホスト"),
+        m.id === v.you && h("span", { class: "mem-tag you" }, "あなた"),
+        !m.on && h("span", { class: "sr-only" }, m.away ? "（離席中）" : "（つなぎ直し中）"),
+        host &&
+          m.id !== v.you &&
+          h(
+            "button",
+            {
+              type: "button",
+              class: "mem-x",
+              "aria-label": `${m.name}さんを部屋から外す`,
+              onclick: () => {
+                if (confirm(`${m.name}さんを部屋から外しますか？`)) room.kick(m.id, { onOk: () => toast(`${m.name}さんを外しました`) });
+              },
+            },
+            "×",
+          ),
+      ),
+    ),
+  );
+}
+const importLabel = v => `この${Math.min(v.members.length, MAX_P)}人を「あそぶ人」にする`;
+
+function roomIntro() {
+  const head = h("div", { class: "panel-head" }, h("h2", {}, "みんなの画面に出す"), h("span", { class: "panel-sub" }, "部屋（合言葉）"));
+  if (!roomForm) {
+    return [
+      head,
+      h("p", { class: "hint top" }, "部屋を作って合言葉を送ると、あなたが引いた結果が、部屋にいる全員の画面に同時に出ます。"),
+      h(
+        "div",
+        { class: "row-btns" },
+        h("button", { type: "button", class: "btn primary small", id: "room-create-open", onclick: () => ((roomForm = "create"), renderRoom(), $("#room-name")?.focus()) }, "部屋を作る"),
+        h("button", { type: "button", class: "btn small", id: "room-join-open", onclick: () => ((roomForm = "join"), renderRoom(), $("#room-code")?.focus()) }, "合言葉で入る"),
+      ),
+    ];
+  }
+  const isJoin = roomForm === "join";
+  const codeIn =
+    isJoin &&
+    h("input", {
+      id: "room-code",
+      type: "text",
+      maxlength: 4,
+      autocapitalize: "characters",
+      autocomplete: "off",
+      spellcheck: "false",
+      value: joinCode,
+      placeholder: "ABCD",
+      "aria-label": "合言葉（4文字）",
+      oninput: e => {
+        e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4);
+        joinCode = e.target.value;
+      },
+    });
+  const nameIn = h("input", { id: "room-name", type: "text", maxlength: 12, value: myName(), placeholder: "例：くぁくぁ", "aria-label": "あなたの名前", autocomplete: "nickname", onkeydown: imeGuard });
+  const rankIn = hasRanks && rankSelect(myRank(), () => {}, "あなたのランク");
+  if (rankIn) rankIn.id = "room-rank";
+  const submit = h("button", { type: "submit", class: "btn primary small", id: "room-submit", disabled: roomBusy || null }, roomBusy ? "つないでいます…" : isJoin ? "部屋に入る" : "部屋を作る");
+  const form = h(
+    "form",
+    {
+      class: "room-form",
+      onsubmit: async e => {
+        e.preventDefault();
+        if (roomBusy) return;
+        const name = nameIn.value.trim().replace(/\s+/g, " ").slice(0, 12);
+        if (!name) {
+          toast("名前を入れてね");
+          return nameIn.focus();
+        }
+        const code = isJoin ? codeIn.value : "";
+        if (isJoin && code.length !== 4) {
+          toast("合言葉は4文字です");
+          return codeIn.focus();
+        }
+        const rank = rankIn ? rankIn.value : "";
+        store.save("me-name", name);
+        if (hasRanks) store.save("me-rank:" + gameId, rank);
+        roomBusy = true;
+        renderRoom(true);
+        const res = isJoin ? await room.join({ code, name, rank }) : await room.create({ name, rank });
+        roomBusy = false;
+        if (!res || !res.ok) {
+          if (res && res.game && res.game !== gameId && /^[a-z0-9-]+$/.test(res.game)) {
+            location.href = `../${res.game}/?r=${encodeURIComponent(code)}`;
+            return;
+          }
+          toast((res && res.error) || "うまくいきませんでした");
+          renderRoom(true);
+          return;
+        }
+        roomForm = null;
+        joinCode = "";
+        lastSeq = -1;
+        cleanQuery();
+        toast(isJoin ? (res.tookOver ? "前の席に戻りました" : "部屋に入りました") : "部屋を作りました。合言葉か招待リンクを送ってね");
+        renderRoom(true);
+      },
+    },
+    isJoin && field("合言葉", codeIn),
+    field("あなたの名前", nameIn),
+    rankIn && field("ランク（なくてもOK）", rankIn),
+    h(
+      "div",
+      { class: "row-btns" },
+      submit,
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn small ghost",
+          onclick: () => {
+            roomForm = null;
+            joinCode = "";
+            cleanQuery();
+            renderRoom(true);
+          },
+        },
+        "やめる",
+      ),
+    ),
+  );
+  return [head, form];
+}
+
+function meEditor(m) {
+  const nameIn = h("input", { type: "text", maxlength: 12, value: (m && m.name) || "", "aria-label": "部屋での名前", onkeydown: imeGuard });
+  return h(
+    "div",
+    { class: "me-edit" },
+    h(
+      "form",
+      {
+        class: "add",
+        onsubmit: e => {
+          e.preventDefault();
+          const name = nameIn.value.trim().replace(/\s+/g, " ").slice(0, 12);
+          if (!name) return toast("名前を入れてね");
+          store.save("me-name", name);
+          room.profile({ name }, { onOk: () => toast("名前を変えました") });
+        },
+      },
+      nameIn,
+      h("button", { type: "submit", class: "btn small" }, "名前を変える"),
+    ),
+    hasRanks &&
+      field(
+        "ランク",
+        rankSelect(
+          (m && m.rank) || "",
+          v => {
+            store.save("me-rank:" + gameId, v);
+            room.profile({ rank: v }, { onOk: () => toast(v ? `ランクを${v}にしました` : "ランクを外しました") });
+          },
+          "部屋でのランク",
+        ),
+      ),
+  );
+}
+
+function roomInside(v) {
+  const host = v.hostId === v.you;
+  const hostM = v.members.find(m => m.id === v.hostId);
+  const meM = v.members.find(m => m.id === v.you);
+  const invite = location.origin + location.pathname + "?r=" + v.code;
+  return [
+    h("div", { class: "panel-head" }, h("h2", {}, "部屋"), h("span", { class: "panel-sub" }, host ? "あなたがホスト" : hostM ? `ホスト：${hostM.name}` : "")),
+    h(
+      "div",
+      { class: "room-code-row" },
+      h("div", { class: "room-code-box" }, h("span", { class: "room-code-label" }, "合言葉"), h("strong", { class: "room-code", id: "room-code-view" }, v.code)),
+      h(
+        "div",
+        { class: "room-share" },
+        h(
+          "button",
+          {
+            type: "button",
+            class: "btn small",
+            id: "room-invite",
+            dataset: { url: invite },
+            onclick: async () => toast((await copyText(invite)) ? "招待リンクをコピーしました。Discord などに貼ってね" : "コピーできませんでした"),
+          },
+          "招待リンクをコピー",
+        ),
+        typeof navigator.share === "function" &&
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn small ghost",
+              onclick: () => navigator.share({ title: `${SITE.name}（${meta.name}）の部屋`, text: `合言葉 ${v.code}`, url: invite }).catch(() => {}),
+            },
+            "送る",
+          ),
+      ),
+    ),
+    memberList(v),
+    host
+      ? [
+          h("div", { class: "row-btns" }, h("button", { type: "button", class: "btn small primary", id: "room-import", onclick: () => importMembers(room.view || v) }, importLabel(v))),
+          h("p", { class: "hint" }, "あなたが引いた結果（引き直し・受ける人のルーレットも）が、部屋の全員の画面に同時に出ます。"),
+        ]
+      : h(
+          "div",
+          { class: "room-wait" },
+          h("p", {}, `${hostM ? hostM.name + "さん" : "ホスト"}が引くと、この画面に結果が出ます。`),
+          v.result && h("button", { type: "button", class: "btn small", id: "room-see", onclick: () => room.view && room.view.result && showRoomResult(room.view.result, { type: "none" }) }, "いまの結果を見る"),
+        ),
+    details("me", "自分の名前・ランクを変える", () => meEditor(meM), () => renderRoom(true)),
+    h(
+      "div",
+      { class: "row-btns end" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "mini",
+          id: "room-leave",
+          onclick: () => {
+            if (confirm("部屋を出ますか？")) room.leave();
+          },
+        },
+        "部屋を出る",
+      ),
+    ),
+  ];
+}
+
+/**
+ * 部屋の欄。★届くたびに作り直さない（書きかけの名前が消えるので）。
+ * 形（部屋・ホストかどうか・結果の有無・開いている欄）が同じなら、人の一覧だけ取りかえる
+ */
+function renderRoom(force = false) {
+  const el = $("#p-room");
+  const v = room.view;
+  const key = JSON.stringify([!!room.seat, v && v.code, v && v.hostId === v.you, v && v.hostId, !!(v && v.result), roomForm, roomBusy, open.has("me")]);
+  if (!force && v && key === roomKey && $("#room-members", el)) {
+    $("#room-members", el).replaceWith(memberList(v));
+    const imp = $("#room-import", el);
+    if (imp) imp.textContent = importLabel(v);
+    const host = v.members.find(m => m.id === v.hostId);
+    const sub = $(".panel-sub", el);
+    if (sub && v.hostId !== v.you && host) sub.textContent = `ホスト：${host.name}`;
+    return;
+  }
+  roomKey = key;
+  clear(el);
+  el.classList.toggle("in-room", !!room.seat);
+  if (!room.seat) add(el, roomIntro());
+  else if (!v) {
+    add(el, 
+      h("div", { class: "panel-head" }, h("h2", {}, "部屋"), h("span", { class: "panel-sub" }, "つないでいます…")),
+      h("div", { class: "row-btns" }, h("button", { type: "button", class: "btn small ghost", onclick: () => room.leave() }, "部屋を出る")),
+    );
+  } else add(el, roomInside(v));
+}
+
+// ── 組み立て ───────────────────────────────────────────
+
+function renderAll() {
+  renderPlayers();
+  renderMode();
+  renderPen();
+  renderHist();
+  renderCta();
+}
+
+function renderFoot() {
+  const el = $("#p-foot");
+  clear(el);
+  add(el, 
+    h(
+      "label",
+      { class: "check" },
+      h("input", {
+        type: "checkbox",
+        checked: S.fast ? true : null,
+        onchange: e => {
+          S.fast = e.target.checked;
+          persist();
+        },
+      }),
+      " 演出をはぶく（すぐ結果を出す）",
+    ),
+    h(
+      "button",
+      {
+        type: "button",
+        class: "mini",
+        onclick: () => {
+          if (!confirm(`${meta.name}の設定を最初の状態に戻しますか？（名前・ランクと結果の記録は残ります）`)) return;
+          S = E.defaultSettings(game);
+          persist();
+          open.clear();
+          renderAll();
+          renderFoot();
+          renderRoom(true);
+          toast("設定を最初に戻しました");
+        },
+      },
+      "設定を最初に戻す",
+    ),
+  );
+}
+
+const app = $("#app");
+clear(app);
+app.append(
+  h("section", { class: "panel room-panel", id: "p-room" }),
+  h("section", { class: "panel", id: "p-players" }),
+  h("section", { class: "panel", id: "p-mode" }),
+  h("section", { class: "panel pen-panel", id: "p-pen" }),
+  h("section", { class: "panel", id: "p-hist", hidden: true }),
+  h("div", { class: "foot-opts", id: "p-foot" }),
+);
+renderAll();
+renderFoot();
+
+// 招待リンク（?r=合言葉）で開いたとき・前に入っていた部屋があるとき
+{
+  const q = (new URLSearchParams(location.search).get("r") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4);
+  if (q && room.seat && room.seat.code === q) {
+    cleanQuery();
+    room.resume();
+  } else if (q) {
+    if (room.seat) room.forget(); // ★前の部屋の席が残っていても、招待された部屋を優先する
+    roomForm = "join";
+    joinCode = q;
+  } else room.resume();
+}
+renderRoom(true);
+if (roomForm === "join") {
+  $("#p-room").scrollIntoView({ block: "start" });
+  setTimeout(() => $("#room-name")?.focus({ preventScroll: true }), 50);
+}
+
+$("#draw").addEventListener("click", () => doDraw());
+$("#overlay").addEventListener("click", e => {
+  if (e.target.id === "overlay") closeResult();
+  else if (spinning && !e.target.closest("button")) skipReels(); // 回っている途中で画面を押すとすぐ止まる
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("#overlay").hidden) closeResult();
+});
+
+// 共有URL（#r=…）で開いたとき
+function openFromHash() {
+  const m = location.hash.match(/^#r=([\w-]+)/);
+  if (!m) return;
+  const res = E.decodeResult(m[1]);
+  if (!res || (res.game && res.game !== gameId)) {
+    toast("共有された結果を読めませんでした");
+    return;
+  }
+  openResult(res, { animate: true, shared: "url" });
+}
+openFromHash();
+window.addEventListener("hashchange", openFromHash);
+document.body.classList.add("ready");
