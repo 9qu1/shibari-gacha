@@ -59,13 +59,19 @@ export const GAMES = [
     id: "splatoon",
     name: "スプラトゥーン3",
     short: "スプラ",
-    status: "soon",
+    status: "ready",
     teamSize: 4,
-    maxPlayers: 8,
+    maxPlayers: 8, // プライベートマッチで戦う人数（観戦の2人は入れない）
     maxTeams: 2,
     accent: "#c8f000",
     onAccent: "#16190a",
+    hero: "img/splatoon-hero.webp", // 看板の絵（Codex のオリジナル・design/raw/spla-hero-a.png が元）
+    og: "img/ogp-splatoon.jpg",
     owner: "任天堂",
+    title: "スプラトゥーン3 縛りルーレット｜縛りガチャ（罰ゲームつき）",
+    description:
+      "スプラの縛りをワンタップで抽選。王道の縛りも、ブキ・スペシャル・ステージ・ルールの細かい縛りも、罰ゲームとセットで決められます。8人のプライベートマッチはウデマエでチーム分け、部屋を作れば結果をみんなの画面に同時に出せます。",
+    lead: "王道の縛りはボタン1つ。ブキ・スペシャル・ステージ・ルールを細かく決めたいときは「カスタム縛り」へ。8人までのチーム分けと、みんなの画面に結果を出す部屋もあります。",
   },
   {
     id: "apex",

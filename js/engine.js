@@ -3,7 +3,7 @@
 // ゲームごとのちがいは games/<id>.js のデータだけ。ここはどのゲームでも同じ。
 // rng は () => 0以上1未満 の関数（テストでは種つきの乱数を渡す）。
 
-import { COMMON } from "./common.js?v=5adde3c";
+import { COMMON } from "./common.js?v=9f1239e";
 
 export const LEVELS = [
   { lv: 1, label: "ゆるめ" },

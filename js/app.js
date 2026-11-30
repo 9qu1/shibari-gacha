@@ -1,12 +1,12 @@
 // 縛りガチャ：ゲームのページの画面
 // どのゲームでも同じ。ちがいは games/<id>.js のデータと registry.js の色・名前・人数だけ。
 
-import { GAMES, SITE } from "../games/registry.js?v=5adde3c";
-import * as E from "./engine.js?v=5adde3c";
-import * as store from "./store.js?v=5adde3c";
-import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=5adde3c";
-import { reel, runReels, skipReels } from "./reel.js?v=5adde3c";
-import { createRoomClient } from "./room.js?v=5adde3c";
+import { GAMES, SITE } from "../games/registry.js?v=9f1239e";
+import * as E from "./engine.js?v=9f1239e";
+import * as store from "./store.js?v=9f1239e";
+import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=9f1239e";
+import { reel, runReels, skipReels } from "./reel.js?v=9f1239e";
+import { createRoomClient } from "./room.js?v=9f1239e";
 
 const gameId = document.body.dataset.game;
 const meta = GAMES.find(g => g.id === gameId);
