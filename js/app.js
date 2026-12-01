@@ -1,13 +1,13 @@
 // 縛りガチャ：ゲームのページの画面
 // どのゲームでも同じ。ちがいは games/<id>.js のデータと registry.js の色・名前・人数だけ。
 
-import { GAMES, SITE } from "../games/registry.js?v=b8afa1e";
-import * as E from "./engine.js?v=b8afa1e";
-import * as store from "./store.js?v=b8afa1e";
-import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=b8afa1e";
-import { reel, runReels, skipReels } from "./reel.js?v=b8afa1e";
-import { playGacha, skipGacha } from "./gacha.js?v=b8afa1e";
-import { createRoomClient } from "./room.js?v=b8afa1e";
+import { GAMES, SITE } from "../games/registry.js?v=5537235";
+import * as E from "./engine.js?v=5537235";
+import * as store from "./store.js?v=5537235";
+import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=5537235";
+import { reel, runReels, skipReels } from "./reel.js?v=5537235";
+import { playGacha, skipGacha } from "./gacha.js?v=5537235";
+import { createRoomClient } from "./room.js?v=5537235";
 
 const gameId = document.body.dataset.game;
 const meta = GAMES.find(g => g.id === gameId);
@@ -251,7 +251,7 @@ function candEditor(def, cfg, { onChange, placeholder, mineLabel = "マイ候補
                 type: "button",
                 class: `chip${it.lv ? " lv" + it.lv : ""}${it.real ? " real" : ""}${dim ? " dim" : ""}`,
                 "aria-pressed": String(on),
-                title: [it.d, it.real ? "リアル系（ゲームの外でやる）" : "", realDim ? "（「リアル系は出さない」で外れています）" : lvDim ? "（むずかしさで外れています）" : ""].filter(Boolean).join(" ") || null,
+                title: [it.d, it.real ? "リアル系（ゲームの外でやる）" : "", it.multi ? "（1人で遊ぶときは出ません）" : "", it.eachOnly ? "（1人ずつ配るときだけ出ます）" : "", realDim ? "（「リアル系は出さない」で外れています）" : lvDim ? "（むずかしさで外れています）" : ""].filter(Boolean).join(" ") || null,
                 onclick: () => {
                   cfg.off = on ? [...cfg.off, it.id] : cfg.off.filter(x => x !== it.id);
                   onChange();
@@ -868,7 +868,7 @@ function renderPen() {
             changed();
           },
         }),
-        h("span", {}, "リアル系は出さない", h("small", {}, "筋トレ・おごるなど、ゲームの外でやる罰ゲーム")),
+        h("span", {}, "リアル系は出さない", h("small", {}, "腕立て・スクワットなど、ゲームの外でやる罰ゲーム")),
       ),
     cfg.on &&
       details(
@@ -1234,6 +1234,8 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
         reel(h("div", { class: "pen-cond" }), res.pen.cond.t, poolFor("cond")),
         h("div", { class: "pen-arrow", "aria-hidden": "true" }, "▼"),
         reel(h("div", { class: "pen-text" }), res.pen.pen.t, poolFor("pen")),
+        // 「キルが一番少ない人」などで同じ数の人がいたら、その人たち全員でやる（前は決め方がなかった）
+        E.isTie(res.pen.cond) && h("p", { class: "pen-tie" }, "同じ数の人がいたら、その人たちみんなでやります"),
         who,
         whoBtns,
       ),
@@ -1467,10 +1469,18 @@ const room = createRoomClient({
   },
 });
 
+// ★部屋の人がゲームを全画面にしている（このタブが裏）ときは、タブの題名で新しい結果を知らせる。表に戻ったら元に
+const BASE_TITLE = document.title;
+const NEW_TITLE = "🎲 新しい結果！｜" + BASE_TITLE;
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && document.title === NEW_TITLE) document.title = BASE_TITLE;
+});
+
 /** ホストの結果を出す（部屋の人の画面） */
 function showRoomResult(raw, anim) {
   const res = E.cleanResult(raw);
   if (!res) return;
+  if (document.hidden) document.title = NEW_TITLE;
   res.fromRoom = true; // 記録から開いたときも見るだけにする印
   const ov = $("#overlay");
   const same = !ov.hidden && currentShared === "room" && current && current.at === res.at;

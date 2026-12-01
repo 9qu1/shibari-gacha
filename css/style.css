@@ -1383,3 +1383,17 @@ body.guest .foot-reset { display: none; }
 .join-top .add { margin-top: 10px; max-width: 360px; }
 .join-top input { font-size: 20px; font-weight: 900; letter-spacing: 0.2em; text-transform: uppercase; }
 .join-top .hint:empty { display: none; }
+
+/* ── 2026-12-02 点検の「低」の直し ── */
+/* 「一番少ない人」などで同じ数の人がいたときの一言 */
+.pen-tie { margin: 6px 0 0; font-size: 12px; font-weight: 700; color: #cbbd8e; text-wrap: balance; }
+/* スマホで罰ゲームの欄の見出しが「引／く」と1文字だけ折り返していた → 絵とすきまを小さく */
+@media (max-width: 400px) {
+  .pen-head { gap: 8px; }
+  .pen-head-art { width: 40px; height: 40px; }
+}
+/* 360px（Android に多い幅）では絵を出さない。320px で2行になるときも「罰ゲームも／セットで引く」と半分で折る */
+.pen-head h2 { text-wrap: balance; }
+@media (max-width: 360px) {
+  .pen-head-art { display: none; }
+}

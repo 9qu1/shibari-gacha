@@ -3,7 +3,7 @@
 // ゲームごとのちがいは games/<id>.js のデータだけ。ここはどのゲームでも同じ。
 // rng は () => 0以上1未満 の関数（テストでは種つきの乱数を渡す）。
 
-import { COMMON } from "./common.js?v=b8afa1e";
+import { COMMON } from "./common.js?v=5537235";
 
 export const LEVELS = [
   { lv: 1, label: "ゆるめ" },
@@ -641,15 +641,27 @@ function drawClassicInto(res, game, S, rng, lvs) {
       row.items = r.items.map(c => addClassic(res, game, S, c, rng, [i], r.items));
     });
   } else if (deal === "team") {
+    const shared = sharedPool(pool, res);
     for (const t of res.teams) {
       if (!t.members.length) continue;
-      const got = pickN(pool, count, rng).items;
+      const got = pickN(shared, count, rng).items;
       for (const c of got) t.cards.push(addClassic(res, game, S, c, rng, t.members, got));
     }
   } else {
-    const got = pickN(pool, count, rng).items;
+    const shared = sharedPool(pool, res);
+    const got = pickN(shared, count, rng).items;
     for (const c of got) res.cards.push(addClassic(res, game, S, c, rng, all, got));
   }
+}
+
+/**
+ * 全員・チームでおなじ王道縛りを引くときの候補。eachOnly: true（麻雀の「役満チャレンジ」など）は、
+ * 2人以上に同じものを配るとだれも和了れない卓になるので、1人ずつ配るとき（と1人のとき）だけ出す
+ */
+function sharedPool(pool, res) {
+  if (res.players.length <= 1) return pool;
+  const p = pool.filter(c => !c.eachOnly);
+  return p.length ? p : pool;
 }
 
 function drawCustomInto(res, game, S, rng, lvs) {
@@ -735,8 +747,9 @@ export function drawPenalty(game, cfg, rng, prev = null, ctx = {}) {
   else cond = { t: condText(game, { t: "全員", all: true }, ctx), all: true };
   // ★「全員」に1人しかできない罰ゲーム（one: true・指示役やタンクをやる）は組ませない。
   //   いまの縛りと同じ印（tag）の罰ゲーム（縛り「リーチ禁止」×罰「次の対局はリーチ禁止」）も出さない。どれもだめなら気にせず引く
+  //   1人で遊ぶときは、相手がいないとできないもの（multi: true・「〜様と呼ぶ」「みんなが決める」など）も出さない
   const used = new Set(ctx.tags || []);
-  const fits = p => !(cond.all && p.one) && !tagsOf(p).some(t => used.has(t));
+  const fits = p => !(cond.all && p.one) && !(ctx.solo && p.multi) && !tagsOf(p).some(t => used.has(t));
   const okPens = pens.filter(fits);
   const pen = fixedPen || pickOne(notPrev(okPens.length ? okPens : pens, prev?.pen?.t), rng);
   const out = { cond: slim(cond), pen: slim(pen) };
@@ -744,6 +757,12 @@ export function drawPenalty(game, cfg, rng, prev = null, ctx = {}) {
   if (cond.roulette) out.cond.roulette = true;
   return out;
 }
+
+/**
+ * 「キルが一番少ない人」のように、同じ数の人が何人かいるかもしれない条件か。
+ * そのときは「その人たち全員でやる」（結果とコピー文に一言出す）
+ */
+export const isTie = c => !!c && !c.all && !c.roulette && /(一番|いちばん)(少な|多|低|高)/.test(c.t || "");
 
 /** 結果の形から、罰ゲームの文を作るときの ctx（tags はいま出ている縛りの印） */
 export const penCtx = res => ({ teams: !!res.teams, solo: res.players.length === 1, tags: tagsAround(res) });
@@ -806,7 +825,7 @@ export function rerollCard(game, S, res, idx, rng, ti = null) {
   if (!card) return false;
   const targets = ti == null ? res.each.map((_, i) => i) : res.teams[ti].members;
   if (card.kind === "classic") {
-    const pool = candidates(classicDef(game), S.classic);
+    const pool = sharedPool(candidates(classicDef(game), S.classic), res);
     const others = list.filter((c, i) => i !== idx && c.kind === "classic");
     const tags = others.flatMap(tagsOf);
     const notOthers = pool.filter(c => !others.some(o => o.id === idOf(c)));
@@ -885,10 +904,14 @@ const cardLine = c => (c.kind === "classic" ? classicLine(c) : `${c.label}：${r
 export function resultText(res, gameName, siteName = "縛りガチャ", url = "") {
   const L = [`【${siteName}｜${gameName}】`];
   const solo = res.players.length === 1;
-  const lines = res.cards.map(cardLine);
+  // ★「おまかせエージェント」のように、中身が人ごとの行（エージェント ヴィトー）に出る王道は書かない
+  //   （前は「おまかせエージェント／エージェント ヴィトー」と重かった）
+  const eachSecs = new Set(res.each.flatMap(p => p.rows.filter(r => r.kind === "sec" && r.sec).map(r => r.sec)));
+  const keep = c => !(c.each && eachSecs.has(c.each)); // 部屋・共有URLを通ると、行の中の札には kind がない
+  const lines = res.cards.filter(keep).map(cardLine);
   if (solo && res.each[0]) {
     for (const r of res.each[0].rows) {
-      if (r.kind === "classic") r.items.forEach(c => lines.push(classicLine(c)));
+      if (r.kind === "classic") r.items.filter(keep).forEach(c => lines.push(classicLine(c)));
       else lines.push(`${r.label}：${rowValue(r)}`);
     }
   }
@@ -899,14 +922,17 @@ export function resultText(res, gameName, siteName = "縛りガチャ", url = ""
   const personLine = i => {
     const p = res.each[i];
     const nm = p.name + (res.ranks && res.ranks[i] ? `（${res.ranks[i]}）` : "");
-    if (!p.rows.length) return `・${nm}`;
-    return `・${nm}：` + p.rows.map(r => (r.kind === "classic" ? rowValue(r) : `${r.label} ${rowValue(r)}`)).join("／");
+    const parts = p.rows
+      .map(r => (r.kind === "classic" ? r.items.filter(keep).map(c => c.t).join("・") : `${r.label} ${rowValue(r)}`))
+      .filter(Boolean);
+    if (!parts.length) return `・${nm}`;
+    return `・${nm}：` + parts.join("／");
   };
   if (res.teams) {
     for (const t of res.teams) {
       if (!t.members.length) continue;
       L.push(`■ ${t.name}（${t.members.length}人${t.avg ? `・平均 ${t.avg}` : ""}）`);
-      t.cards.forEach(c => L.push("・チームの縛り：" + cardLine(c)));
+      t.cards.filter(keep).forEach(c => L.push("・チームの縛り：" + cardLine(c)));
       t.members.forEach(i => L.push(personLine(i)));
     }
   } else if (!solo && res.each.some(p => p.rows.length)) {
@@ -915,7 +941,7 @@ export function resultText(res, gameName, siteName = "縛りガチャ", url = ""
   }
   if (res.pen && res.pen.pen) {
     L.push("■ 罰ゲーム");
-    L.push(`${res.pen.cond?.t || "負けたら"} → ${res.pen.pen.t}${res.pen.who ? `（受ける人：${res.pen.who}）` : ""}`);
+    L.push(`${res.pen.cond?.t || "負けたら"}${isTie(res.pen.cond) ? "（同じ数なら全員）" : ""} → ${res.pen.pen.t}${res.pen.who ? `（受ける人：${res.pen.who}）` : ""}`);
   }
   if (url) L.push(url);
   return L.join("\n");
@@ -935,6 +961,8 @@ function cleanItem(i) {
   if (d) o.d = d;
   if ([1, 2, 3].includes(i.lv)) o.lv = i.lv;
   if (i.dup === true) o.dup = true;
+  const e = secIdOf(i.each); // 王道の「おまかせ〇〇」の印（コピー文で、人ごとの行と重ねて書かないため）
+  if (e) o.each = e;
   return o;
 }
 const cleanItems = a => (Array.isArray(a) ? a.slice(0, 10).map(cleanItem).filter(Boolean) : []);
