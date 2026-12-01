@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>縛りガチャ｜ゲームの縛りルーレット・罰ゲームつき</title>
-<meta name="description" content="縛りガチャは、FPS やシューターの「縛りプレイ」をワンタップで抽選するサイトです。王道の縛りも、キャラ・武器・スキルの細かい縛りも、罰ゲームとセットで決められます。">
-<meta name="build" content="34fe746">
+<meta name="description" content="縛りガチャは、VALORANT・オーバーウォッチ・スプラトゥーン3・麻雀の「縛りプレイ」をワンタップで抽選するサイトです。王道の縛りも、キャラ・武器・スキルの細かい縛りも、負けた人がやる罰ゲームとセットで決められます。">
+<meta name="build" content="b8afa1e">
+<meta name="cfio-endpoint" content="https://shibari-gacha.nakamido.workers.dev">
 <meta name="theme-color" content="#0d1016">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="縛りガチャ">
@@ -17,7 +18,7 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/style.css?v=34fe746">
+<link rel="stylesheet" href="css/style.css?v=b8afa1e">
 </head>
 <body class="home" style="--accent: #ff4655; --on-accent: #ffffff">
 <header class="top">
@@ -29,6 +30,15 @@
     <p class="hero-kicker">縛りプレイの抽選サイト</p>
     <h1 class="hero-title">縛りガチャ</h1>
     <p class="hero-lead">ゲームの縛りと罰ゲームを、ワンタップで。 王道の縛りはボタン1つ。キャラ・武器・スキルを細かく決めることも、罰ゲームとセットで引くこともできます。</p>
+  </section>
+
+  <section class="panel join-top" aria-labelledby="join-top-title">
+    <h2 id="join-top-title">合言葉をもらったら</h2>
+    <form id="join-top" class="add">
+      <input id="join-code" type="text" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD" aria-label="合言葉（4文字）">
+      <button type="submit" class="btn small">部屋に入る</button>
+    </form>
+    <p class="hint" id="join-msg" role="status"></p>
   </section>
 
   <section class="games" aria-label="ゲームをえらぶ">
@@ -68,10 +78,42 @@
     <ol>
       <li><strong>ゲームをえらぶ</strong><span>遊ぶゲームのページを開きます。</span></li>
       <li><strong>人数と決め方をえらぶ</strong><span>迷ったら「王道縛り」のまま。細かく決めたいときは「カスタム縛り」。</span></li>
-      <li><strong>縛りを引く</strong><span>罰ゲームもいっしょに決まります。結果はコピーして Discord に貼れます。</span></li>
+      <li><strong>縛りを引く</strong><span>負けた人がやる罰ゲームもいっしょに決まります。結果はコピーして Discord に貼れます。</span></li>
+      <li><strong>みんなの画面に出す</strong><span>ゲームのページで「部屋を作る」を押して、合言葉か招待リンクを Discord に送ると、引いた結果が部屋の全員の画面に同時に出ます。</span></li>
     </ol>
+    <p class="hint">身内で遊ぶとき用です。知らない人と組む試合（ランクや野良）では使わないでね。</p>
   </section>
 </main>
+<script type="module">
+// 合言葉から、どのゲームの部屋かを聞いて、そのゲームのページへ（名前を入れれば入れる）
+const form = document.getElementById("join-top");
+const input = document.getElementById("join-code");
+const msg = document.getElementById("join-msg");
+const host = location.hostname;
+const local = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+const ep = local ? location.origin : document.querySelector('meta[name="cfio-endpoint"]')?.content || location.origin;
+input.addEventListener("input", () => (input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4)));
+form.addEventListener("submit", async e => {
+  e.preventDefault();
+  const code = input.value;
+  if (code.length !== 4) {
+    msg.textContent = "合言葉は4文字です";
+    return input.focus();
+  }
+  msg.textContent = "さがしています…";
+  try {
+    const r = await fetch(`${ep}/api/room?code=${code}`, { cache: "no-store" });
+    const j = await r.json().catch(() => null);
+    if (j && j.ok && /^[a-z0-9-]+$/.test(j.game)) {
+      location.href = `${j.game}/?r=${code}`;
+      return;
+    }
+    msg.textContent = "その合言葉の部屋は見つかりませんでした。もう一度たしかめてね";
+  } catch {
+    msg.textContent = "📡 つながりませんでした。通信を確かめて、もう一度押してね";
+  }
+});
+</script>
 
 <footer class="foot">
   <p>VALORANT は Riot Games の商標または登録商標です。このサイトは非公式のファンツールで、Riot Games とは関係ありません。</p>

@@ -1327,3 +1327,59 @@ body.guest { padding-bottom: 24px; }
   from { transform: scale(0.86); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
+
+/* ── 2026-12-01 点検の直し（Discord で身内と使う目線） ── */
+/* 部屋の人の画面: 自分の枠に色（10人だと自分の縛りを探しにくい） */
+.person.is-me,
+.member.is-me {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.me-tag { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 900; vertical-align: 2px; }
+.me-jump { margin-top: 8px; text-shadow: none; }
+/* 受ける人のルーレット（負けたチームを押してから回す） */
+.who-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.who-btns .who-btn { margin-top: 0; }
+.who-ask { font-size: 13px; font-weight: 800; color: #f3dfa6; }
+/* ホストを渡す */
+.mem-host { border: 1px solid var(--line2); border-radius: 999px; background: var(--surface2); color: var(--text); font-size: 11px; font-weight: 900; padding: 2px 8px; }
+.mem-host:hover { border-color: var(--accent); }
+/* ホストの通信が切れているとき */
+.room-wait .host-wait { margin-top: 8px; color: #f3dfa6; font-weight: 700; }
+/* 「設定を最初に戻す」は部屋の人には出さない（設定が見えないので） */
+body.guest .foot-reset { display: none; }
+/* 小さなボタンを押しやすく（スマホで高さ29pxだった） */
+.mini { min-height: 36px; }
+.switch { width: 52px; height: 32px; }
+.switch .knob { width: 26px; height: 26px; }
+/* 招待リンクで開いて、まだ入っていないときの下のボタン */
+.cta.invite { box-shadow: 0 12px 32px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 -4px 0 rgba(0, 0, 0, 0.18), 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+/* 高さの低い画面（PC の小さめの窓・スマホ）: 結果の上の絵を小さくして、中身とボタンを上に */
+@media (max-height: 760px) {
+  .sheet-art { height: 118px; }
+  .sheet-head > div:first-child { padding-top: 58px; }
+}
+/* 横に広い画面: 結果の下のボタンを1列にして、スクロールしてもいつも見える位置に（2戦目以降を押しやすく） */
+@media (min-width: 640px) {
+  .sheet-foot {
+    position: sticky;
+    bottom: -14px;
+    z-index: 2;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
+    margin: 18px -22px 0;
+    padding: 12px 22px 26px;
+    border-top: 1px solid var(--line2);
+    background: color-mix(in srgb, var(--bg2) 94%, transparent);
+    backdrop-filter: blur(6px);
+  }
+  .sheet-foot .btn.primary { grid-column: auto; padding: 12px; font-size: 17px; }
+}
+/* 身内向けの一言（ゲームのページの上・トップのつかいかた） */
+.hero-note { margin: 8px 0 0; color: var(--dim); font-size: 12px; max-width: 40em; }
+.how .hint { margin: 12px 0 0; }
+/* トップの「合言葉をもらったら」 */
+.join-top h2 { margin: 0; font-size: 16px; }
+.join-top .add { margin-top: 10px; max-width: 360px; }
+.join-top input { font-size: 20px; font-weight: 900; letter-spacing: 0.2em; text-transform: uppercase; }
+.join-top .hint:empty { display: none; }

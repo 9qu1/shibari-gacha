@@ -1,13 +1,13 @@
 // 縛りガチャ：ゲームのページの画面
 // どのゲームでも同じ。ちがいは games/<id>.js のデータと registry.js の色・名前・人数だけ。
 
-import { GAMES, SITE } from "../games/registry.js?v=34fe746";
-import * as E from "./engine.js?v=34fe746";
-import * as store from "./store.js?v=34fe746";
-import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=34fe746";
-import { reel, runReels, skipReels } from "./reel.js?v=34fe746";
-import { playGacha, skipGacha } from "./gacha.js?v=34fe746";
-import { createRoomClient } from "./room.js?v=34fe746";
+import { GAMES, SITE } from "../games/registry.js?v=b8afa1e";
+import * as E from "./engine.js?v=b8afa1e";
+import * as store from "./store.js?v=b8afa1e";
+import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=b8afa1e";
+import { reel, runReels, skipReels } from "./reel.js?v=b8afa1e";
+import { playGacha, skipGacha } from "./gacha.js?v=b8afa1e";
+import { createRoomClient } from "./room.js?v=b8afa1e";
 
 const gameId = document.body.dataset.game;
 const meta = GAMES.find(g => g.id === gameId);
@@ -940,7 +940,8 @@ function renderHist() {
           {},
           h(
             "button",
-            { type: "button", class: "hist-btn", onclick: () => openResult(r, { animate: false }) },
+            // ★部屋で届いた結果と、部屋の人（ホスト以外）が開く記録は見るだけ（↻ で自分の画面だけ変わって、ホストとずれないように）
+            { type: "button", class: "hist-btn", onclick: () => openResult(r, { animate: false, shared: r.fromRoom || (room.seat && room.view && !room.isHost()) ? "hist" : false }) },
             h("span", { class: "hist-time" }, fmtTime(r.at)),
             h("span", { class: "hist-mode" }, MODE_SHORT[r.mode] || "王道"),
             h("span", { class: "hist-main" }, summaryOf(r)),
@@ -959,7 +960,19 @@ function pushHistory(res) {
 
 // ── 下のボタン ─────────────────────────────────────────
 
+/** 招待リンクで開いて、まだ部屋に入っていない（名前を入れれば入れる） */
+const inviting = () => !room.seat && roomForm === "join" && joinCode.length === 4;
+
 function renderCta() {
+  // ★招待リンクで開いた人に大きな「縛りを引く」が出ていると、押して1人で引いてしまう（部屋に入らない）
+  const inv = inviting();
+  $("#draw-label").textContent = inv ? "部屋に入る" : "縛りを引く";
+  $("#draw").classList.toggle("invite", inv);
+  if (inv) {
+    $("#draw-sub").textContent = `合言葉 ${joinCode}・名前を入れて入る`;
+    $("#draw").classList.remove("in-room");
+    return;
+  }
   const bits = [];
   if (S.mode === "classic") bits.push(`王道縛り ${S.classic.count}つ`);
   else {
@@ -987,10 +1000,26 @@ function poolFor(kind, secId) {
   return sec ? E.candidates(sec, S.sec[secId] || E.defaultSectionCfg(sec)).map(c => c.t) : [];
 }
 
+/**
+ * ホストの設定のうち、ホストが替わったときに新しいホストへ引きつぐもの（縛り・罰ゲーム・チームの決め方）。
+ * 人数・いまのチーム・「演出をはぶく」は、その人の画面のものを使う
+ */
+function shareCfg() {
+  const { mode, rankOn, handicap, team, classic, sec, pen } = S;
+  return { mode, rankOn, handicap, team: { on: team.on, how: team.how, k: team.k }, classic, sec, pen };
+}
+
+/** 前のホストの設定を引きつぐ（部屋でホストになったとき） */
+function adoptCfg(c) {
+  const m = E.mergeSettings(E.defaultSettings(game), c);
+  S = { ...m, count: S.count, fast: S.fast, team: { ...m.team, assign: S.team.assign } };
+  persist();
+}
+
 /** 部屋のホストなら、いまの結果を部屋の全員に出す */
 function broadcast(type, keys = []) {
   if (!room.seat || !room.isHost() || !current || currentShared) return;
-  room.show(current, { type, keys });
+  room.show(current, { type, keys }, undefined, shareCfg());
 }
 
 function rerollBtn(label, fn, key) {
@@ -1051,6 +1080,10 @@ function secCard(label, items, secId, key, onReroll) {
   );
 }
 
+const DISCORD_MAX = 2000; // Discord の1つのメッセージの文字数の上限（Nitro なし）
+/** いまのページの URL（部屋にいるなら招待リンク） */
+const pageUrl = () => location.origin + location.pathname + (room.seat && room.view ? "?r=" + room.view.code : "");
+
 let renderSeq = 0; // 結果を描きなおした回数（演出の途中で描きなおしたら、前の演出のつづきは捨てる）
 
 function renderResult({ animate = false, animateKeys = null, animateWho = false } = {}) {
@@ -1060,9 +1093,14 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
   skipGacha();
   clear(ov);
   const solo = res.players.length === 1;
-  const ro = !!currentShared; // 共有された結果・部屋のホストの結果は見るだけ
+  const ro = !!currentShared; // 共有された結果・部屋のホストの結果（記録から開いたときも）は見るだけ
   const inRoomView = currentShared === "room";
+  const histView = currentShared === "hist";
   const rankOf = i => (res.ranks && res.ranks[i]) || "";
+  // 部屋の人の画面では、自分の名前の枠に色をつける（10人だと自分の縛りを探しにくいので）
+  const meM = room.seat && room.view && !room.isHost() ? room.view.members.find(m => m.id === room.view.you) : null;
+  const meName = ro && meM ? meM.name : "";
+  const isMe = pi => !!meName && res.players[pi] === meName;
 
   const cardOf = (c, key, fn) => (c.kind === "classic" ? classicCard(c, key, fn) : secCard(c.label, c.items, c.sec, key, fn));
   const cards = [];
@@ -1080,8 +1118,8 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
     const p = res.each[pi];
     return h(
       "div",
-      { class: "person" },
-      h("div", { class: "p-name" }, p.name, rankOf(pi) && h("span", { class: "p-rank" }, rankOf(pi))),
+      { class: "person" + (isMe(pi) ? " is-me" : "") },
+      h("div", { class: "p-name" }, p.name, rankOf(pi) && h("span", { class: "p-rank" }, rankOf(pi)), isMe(pi) && h("span", { class: "me-tag" }, "あなた")),
       p.rows.map((r, j) => {
         const key = `p${pi}-${j}`;
         const btn = ro ? null : rerollBtn(`${p.name}の${r.label}を引き直す`, () => E.rerollRow(game, S, res, pi, j, Math.random), key);
@@ -1126,7 +1164,7 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
               "div",
               { class: "members" },
               t.members.map((i, j) =>
-                h("span", { class: "member", "data-box": "", "data-key": `t${ti}m${j}` }, reel(h("span", { class: "m-name" }), res.players[i], res.players), rankOf(i) && h("span", { class: "m-rank" }, rankOf(i))),
+                h("span", { class: "member" + (isMe(i) ? " is-me" : ""), "data-box": "", "data-key": `t${ti}m${j}` }, reel(h("span", { class: "m-name" }), res.players[i], res.players), rankOf(i) && h("span", { class: "m-rank" }, rankOf(i))),
               ),
             ),
       );
@@ -1140,6 +1178,51 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
     const btn = ro ? null : rerollBtn("罰ゲームを引き直す", () => E.rerollPenalty(game, S, res, Math.random), "pen");
     const who = h("div", { class: "who" });
     if (res.pen.who) who.append(h("span", {}, "受ける人："), reel(h("strong", { class: "who-name" }), res.pen.who, res.players));
+    // 受ける人のルーレット: 「ルーレットで決めた1人」のときだけ。チームがあれば、負けたチームを押してからそのチームの中で回す
+    // （「全員」や「キルが一番少ない人」は試合で決まるので出さない。★前は負けた側と関係なく全員から選んでいた）
+    const teamsLive = (res.teams || []).map((t, ti) => ({ ...t, ti })).filter(t => t.members.length);
+    const spinIn = members => {
+      if (spinning) return;
+      if (room.seat && room.isHost() && !room.connected) return toast("📡 つながってから、もう一度押してね");
+      const names = members.map(i => res.players[i]);
+      res.pen.who = names[Math.floor(Math.random() * names.length)];
+      saveCurrent();
+      renderResult({ animateWho: true });
+      broadcast("who");
+    };
+    let whoBtns = null;
+    if (!solo && !ro && res.pen.cond.roulette) {
+      const all = res.players.map((_, i) => i);
+      if (teamsLive.length >= 2) {
+        const lost = Number.isInteger(res.pen.lost) ? teamsLive.find(t => t.ti === res.pen.lost) : null;
+        whoBtns = h(
+          "div",
+          { class: "who-btns" },
+          lost
+            ? h("button", { type: "button", class: "btn small ghost who-btn", onclick: () => spinIn(lost.members) }, `${lost.name}の中で引き直す`)
+            : [
+                h("span", { class: "who-ask" }, "負けたのは？"),
+                teamsLive.map(t =>
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      class: `btn small ghost who-btn t${t.ti}`,
+                      onclick: () => {
+                        res.pen.lost = t.ti;
+                        spinIn(t.members);
+                      },
+                    },
+                    `${E.TEAM_SHORT[t.ti]}チーム`,
+                  ),
+                ),
+              ],
+          lost && h("button", { type: "button", class: "btn small ghost who-btn", onclick: () => (delete res.pen.lost, delete res.pen.who, saveCurrent(), renderResult({}), broadcast("none")) }, "負けたチームを選び直す"),
+        );
+      } else {
+        whoBtns = h("div", { class: "who-btns" }, h("button", { type: "button", class: "btn small ghost who-btn", onclick: () => spinIn(all) }, res.pen.who ? "受ける人を引き直す" : "受ける人をルーレットで決める"));
+      }
+    }
     penBox = h(
       "section",
       { class: "pen-box", "aria-label": "罰ゲーム" },
@@ -1152,26 +1235,7 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
         h("div", { class: "pen-arrow", "aria-hidden": "true" }, "▼"),
         reel(h("div", { class: "pen-text" }), res.pen.pen.t, poolFor("pen")),
         who,
-        !solo &&
-          !ro &&
-          h(
-            "button",
-            {
-              type: "button",
-              class: "btn small ghost who-btn",
-              onclick: e => {
-                if (spinning) return;
-                if (room.seat && room.isHost() && !room.connected) return toast("📡 つながってから、もう一度押してね");
-                e.currentTarget.textContent = "受ける人を引き直す";
-                const ps = res.players;
-                res.pen.who = ps[Math.floor(Math.random() * ps.length)];
-                saveCurrent();
-                spinWho(who, res);
-                broadcast("who");
-              },
-            },
-            res.pen.who ? "受ける人を引き直す" : "受ける人をルーレットで決める",
-          ),
+        whoBtns,
       ),
     );
   }
@@ -1188,7 +1252,8 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
         "div",
         {},
         h("div", { class: "sheet-kicker" }, `${meta.name}・${MODE_LABEL[res.mode] || "王道縛り"}${roomCode ? `・部屋 ${roomCode}` : ""}`),
-        h("h2", { id: "res-title" }, inRoomView ? "ホストが引いた結果" : ro ? "共有された結果" : res.mode === "teams" ? "チーム分け" : "抽選結果"),
+        h("h2", { id: "res-title" }, inRoomView ? "ホストが引いた結果" : histView ? (res.fromRoom ? "部屋で見た結果" : "さっきの結果") : ro ? "共有された結果" : res.mode === "teams" ? "チーム分け" : "抽選結果"),
+        meName && res.players.length >= 4 && res.players.includes(meName) && h("button", { type: "button", class: "btn small me-jump", onclick: () => $(".is-me", ov)?.scrollIntoView({ block: "center", behavior: "smooth" }) }, "👤 自分のところへ"),
       ),
       h("button", { type: "button", class: "icon-btn", "aria-label": "閉じる", onclick: closeResult }, "×"),
     ),
@@ -1200,7 +1265,7 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
     h(
       "div",
       { class: "sheet-foot" },
-      inRoomView
+      inRoomView || histView
         ? h("button", { type: "button", class: "btn primary", onclick: () => closeResult() }, "閉じる")
         : ro
           ? h("button", { type: "button", class: "btn primary", onclick: () => closeResult() }, "自分でも引く")
@@ -1210,7 +1275,8 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
         {
           type: "button",
           class: "btn",
-          onclick: async () => toast((await copyText(E.resultText(res, meta.name, SITE.name))) ? "コピーしました。Discord などにそのまま貼れます" : "コピーできませんでした"),
+          // 最後の行に URL（部屋にいるなら招待リンク）。Discord で見た人が同じページを開けるように
+          onclick: async () => toast((await copyText(E.resultText(res, meta.name, SITE.name, pageUrl()))) ? "コピーしました。Discord などにそのまま貼れます" : "コピーできませんでした"),
         },
         "結果をコピー",
       ),
@@ -1220,14 +1286,20 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
           type: "button",
           class: "btn",
           onclick: async () => {
-            const url = location.origin + location.pathname + "#r=" + E.encodeResult(res);
-            toast((await copyText(url)) ? "結果のURLをコピーしました" : "コピーできませんでした");
+            // ★Discord は1つのメッセージが2,000文字まで。長ければ説明文をはぶいて短くする。それでも長ければ知らせる
+            const base = location.origin + location.pathname + "#r=";
+            let url = base + E.encodeResult(res);
+            if (url.length > DISCORD_MAX) url = base + E.encodeResult(res, { short: true });
+            if (!(await copyText(url))) return toast("コピーできませんでした");
+            toast(url.length > DISCORD_MAX ? "URLをコピーしました。ただ長いので Discord には貼れません（「結果をコピー」を使ってね）" : "結果のURLをコピーしました");
           },
         },
         "URLで共有",
       ),
     ),
-    !ro && res.mode !== "teams" && h("p", { class: "sheet-tip" }, room.seat && room.isHost() ? "↻ でその項目だけ引き直せます（部屋の全員の画面も変わります）" : "↻ でその項目だけ引き直せます"),
+    !ro &&
+      res.mode !== "teams" &&
+      h("p", { class: "sheet-tip" }, "↻ でその項目だけ引き直せます" + (room.seat && room.isHost() ? "（部屋の全員の画面も変わります）" : "") + "。持っていないキャラやブキが出たときも ↻ でどうぞ"),
   );
   ov.append(sheet);
 
@@ -1307,6 +1379,13 @@ function doDraw(mode = S.mode) {
     skipReels();
     return;
   }
+  if (inviting()) {
+    const nameIn = $("#room-name");
+    if (nameIn && nameIn.value.trim()) return $("#room-submit")?.click();
+    $("#p-room").scrollIntoView({ block: "start", behavior: "smooth" });
+    nameIn?.focus({ preventScroll: true });
+    return toast("名前を入れて「部屋に入る」を押してね");
+  }
   if (room.seat && room.view && !room.isHost()) return toast("引けるのはホストだけです");
   if (room.seat && !room.connected) return toast("📡 つながってから、もう一度押してね");
   if (mode === "teams" && S.count < 2) return toast("チームに分けるのは2人からです");
@@ -1360,8 +1439,12 @@ const room = createRoomClient({
     // ★中身が変わらなくても、「自動」の形（× や知らせ）が変わったら描き直す（読み込み直した直後・ホストが替わったとき）
     if (syncing() !== renderedSync) afterPlayersChanged(shapeNow());
     if (host && wasGuest) {
-      toast("あなたがホストになりました。引いた結果が部屋の全員に出ます");
+      // ★前のホストの設定（縛り・罰ゲーム）を引きつぐ（前は新しいホストの端末の設定に変わっていた）
+      const took = !!(v.cfg && v.cfgBy && v.cfgBy !== v.you);
+      if (took) adoptCfg(v.cfg);
+      toast(took ? "あなたがホストになりました。前のホストの設定を引きついでいます" : "あなたがホストになりました。引いた結果が部屋の全員に出ます");
       renderAll();
+      if (current && currentShared === "room" && !$("#overlay").hidden) closeResult(); // 開いていた「ホストが引いた結果」は閉じる（次に引けば自分の結果）
     }
     wasGuest = !host;
     renderRoom();
@@ -1388,6 +1471,7 @@ const room = createRoomClient({
 function showRoomResult(raw, anim) {
   const res = E.cleanResult(raw);
   if (!res) return;
+  res.fromRoom = true; // 記録から開いたときも見るだけにする印
   const ov = $("#overlay");
   const same = !ov.hidden && currentShared === "room" && current && current.at === res.at;
   if (spinning) skipReels();
@@ -1629,6 +1713,21 @@ function memberList(v) {
         sync && !inList.has(m.id) && h("button", { type: "button", class: "mem-add", "aria-label": `${m.name}さんを「あそぶ人」に入れる`, onclick: () => addBack(m.id) }, "＋入れる"),
         host &&
           m.id !== v.you &&
+          m.on &&
+          h(
+            "button",
+            {
+              type: "button",
+              class: "mem-host",
+              "aria-label": `${m.name}さんにホストを渡す`,
+              onclick: () => {
+                if (confirm(`${m.name}さんにホストを渡しますか？（縛りと罰ゲームの設定も引きつぎます）`)) room.handoff(m.id, shareCfg(), { onOk: () => toast(`${m.name}さんにホストを渡しました`) });
+              },
+            },
+            "ホストを渡す",
+          ),
+        host &&
+          m.id !== v.you &&
           h(
             "button",
             {
@@ -1676,6 +1775,7 @@ function roomIntro() {
       oninput: e => {
         e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4);
         joinCode = e.target.value;
+        renderCta();
       },
     });
   const nameIn = h("input", { id: "room-name", type: "text", maxlength: 12, value: myName(), placeholder: "例：くぁくぁ", "aria-label": "あなたの名前", autocomplete: "nickname", onkeydown: imeGuard });
@@ -1784,6 +1884,27 @@ function meEditor(m) {
   );
 }
 
+/**
+ * ホストの通信が切れているとき、部屋の人に「待っています（あと◯秒で交代）」を出す。
+ * 秒は1秒ごとに書きかえる（サーバーの時計とのずれは v.now で直す）
+ */
+let hostWaitTimer = null;
+function hostWaitNote(v) {
+  clearInterval(hostWaitTimer);
+  hostWaitTimer = null;
+  const hostM = v.members.find(m => m.id === v.hostId);
+  if (!hostM || hostM.on) return null;
+  const name = hostM.name + "さん";
+  if (!hostM.away) return h("p", { class: "host-wait", role: "status" }, `📡 ${name}（ホスト）の通信が切れています。つなぎ直しを待っています…`);
+  if (!v.hostSwapAt) return h("p", { class: "host-wait", role: "status" }, `⏳ ${name}（ホスト）が戻るのを待っています。`);
+  const deadline = Date.now() + (v.hostSwapAt - v.now);
+  const left = h("strong", {}, "");
+  const tick = () => (left.textContent = `${Math.max(0, Math.ceil((deadline - Date.now()) / 1000))}秒`);
+  tick();
+  hostWaitTimer = setInterval(() => (left.isConnected ? tick() : (clearInterval(hostWaitTimer), (hostWaitTimer = null))), 1000);
+  return h("p", { class: "host-wait", role: "status" }, `⏳ ${name}（ホスト）が戻るのを待っています。戻らなければ、あと `, left, " ほどで次の人がホストになります。");
+}
+
 function roomInside(v) {
   const host = v.hostId === v.you;
   const hostM = v.members.find(m => m.id === v.hostId);
@@ -1805,7 +1926,8 @@ function roomInside(v) {
             class: "btn small",
             id: "room-invite",
             dataset: { url: invite },
-            onclick: async () => toast((await copyText(invite)) ? "招待リンクをコピーしました。Discord などに貼ってね" : "コピーできませんでした"),
+            // Discord に貼ったとき、何の URL か分かるように合言葉も付ける
+            onclick: async () => toast((await copyText(`${SITE.name}（${meta.name}）の部屋　合言葉 ${v.code}\n${invite}`)) ? "招待リンクをコピーしました。Discord などに貼ってね" : "コピーできませんでした"),
           },
           "招待リンクをコピー",
         ),
@@ -1830,6 +1952,7 @@ function roomInside(v) {
           "div",
           { class: "room-wait" },
           h("p", {}, `${hostM ? hostM.name + "さん" : "ホスト"}が引くと、この画面に結果が出ます。`),
+          hostWaitNote(v),
           v.result && h("button", { type: "button", class: "btn small", id: "room-see", onclick: () => room.view && room.view.result && showRoomResult(room.view.result, { type: "none" }) }, "いまの結果を見る"),
         ),
     details("me", `自分の名前・${RW}を変える`, () => meEditor(meM), () => renderRoom(true)),
@@ -1860,7 +1983,9 @@ function roomInside(v) {
 function renderRoom(force = false) {
   const el = $("#p-room");
   const v = room.view;
-  const key = JSON.stringify([!!room.seat, v && v.code, v && v.hostId === v.you, v && v.hostId, !!(v && v.result), roomForm, roomBusy, open.has("me")]);
+  const hostM = v && v.members.find(m => m.id === v.hostId);
+  const hostSt = hostM ? [hostM.on, hostM.away, v.hostSwapAt || 0] : null; // ホストの通信の様子（変われば「待っています」を描き直す）
+  const key = JSON.stringify([!!room.seat, v && v.code, v && v.hostId === v.you, v && v.hostId, !!(v && v.result), roomForm, roomBusy, open.has("me"), hostSt]);
   if (!force && v && key === roomKey && $("#room-members", el)) {
     $("#room-members", el).replaceWith(memberList(v));
     const host = v.members.find(m => m.id === v.hostId);
@@ -1878,6 +2003,7 @@ function renderRoom(force = false) {
       h("div", { class: "row-btns" }, h("button", { type: "button", class: "btn small ghost", onclick: () => room.leave() }, "部屋を出る")),
     );
   } else add(el, roomInside(v));
+  renderCta(); // 招待リンクで開いて、まだ入っていないあいだは下のボタンを「部屋に入る」に
 }
 
 // ── 組み立て ───────────────────────────────────────────
@@ -1911,7 +2037,7 @@ function renderFoot() {
       "button",
       {
         type: "button",
-        class: "mini",
+        class: "mini foot-reset", // 部屋の人（ホスト以外）には出さない（設定が見えないので意味がない）
         onclick: () => {
           if (!confirm(`${meta.name}の設定を最初の状態に戻しますか？（名前・${RW}と結果の記録は残ります）`)) return;
           S = E.defaultSettings(game);

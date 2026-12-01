@@ -10,8 +10,8 @@
 //   ・切れて1.5秒たったら「通信が切れました」の帯。戻ったら「つながりました！」
 //   ・部屋の中の操作は emitAck: 切れていたら送らずに「📡 つながってから…」・6秒返事がなければ押し直せるように戻す
 //   ・サーバーの版がちがえば1回だけ読み込み直す（古い JS のまま遊ばない）
-import { $, toast } from "./dom.js?v=34fe746";
-import * as store from "./store.js?v=34fe746";
+import { $, toast } from "./dom.js?v=b8afa1e";
+import * as store from "./store.js?v=b8afa1e";
 
 const MY_BUILD = document.querySelector('meta[name="build"]')?.content || "";
 const OFFLINE_MSG = "📡 つながってから、もう一度押してね";
@@ -293,7 +293,9 @@ export function createRoomClient({ gameId, onState, onLeft }) {
     create: ({ name, rank }) => enter("room:create", { game: gameId, name, rank }),
     join: ({ code, name, rank }) => enter("room:join", { game: gameId, code, name, rank }),
     leave,
-    show: (result, anim, opts) => emitAck("room:show", { result, anim }, opts),
+    /** cfg はホストの設定（ホストが替わったとき、新しいホストが引きつぐ） */
+    show: (result, anim, opts, cfg) => emitAck("room:show", { result, anim, cfg }, opts),
+    handoff: (id, cfg, opts) => emitAck("room:handoff", { id, cfg }, opts),
     profile: (p, opts) => emitAck("room:profile", p, opts),
     kick: (id, opts) => emitAck("room:kick", { id }, opts),
   };

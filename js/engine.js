@@ -3,7 +3,7 @@
 // ゲームごとのちがいは games/<id>.js のデータだけ。ここはどのゲームでも同じ。
 // rng は () => 0以上1未満 の関数（テストでは種つきの乱数を渡す）。
 
-import { COMMON } from "./common.js?v=34fe746";
+import { COMMON } from "./common.js?v=b8afa1e";
 
 export const LEVELS = [
   { lv: 1, label: "ゆるめ" },
@@ -175,6 +175,24 @@ export function pickN(pool, n, rng, { avoid = new Set(), tags = [] } = {}) {
   return { items, dup };
 }
 
+/**
+ * 1人だけに引くときのロール構成。「全員タンク」のような all の構成はそのまま、
+ * それ以外（「ロール固定（1-2-2）」など）は自由（-1）。★先頭の構成を使うと、OW では1人のとき必ずタンクになっていた
+ */
+export function soloComp(sec, compIdx) {
+  const comp = (sec.comps || [])[compIdx];
+  return comp && comp.all ? compIdx : -1;
+}
+
+/** pickN に「まわりで使っている印」（extTags）も渡す。それで足りなくなるときは、印を見ないで引いたほうを使う */
+function pickAround(pool, n, rng, opts, extTags) {
+  if (!extTags || !extTags.length) return pickN(pool, n, rng, opts);
+  const a = pickN(pool, n, rng, { ...opts, tags: [...(opts.tags || []), ...extTags] });
+  if (a.items.length >= n) return a;
+  const b = pickN(pool, n, rng, opts);
+  return b.items.length > a.items.length ? b : a;
+}
+
 /** ロール構成から、1人ずつの「どの束から引くか」を作る（"*" は自由）。だれがどのロールかはランダム */
 export function compSlots(sec, compIdx, n, rng) {
   const comp = (sec.comps || [])[compIdx] || null;
@@ -197,15 +215,17 @@ export function poolForLv(def, cfg, lv) {
  * 返り値: { same: [items] }（全員おなじ） / { per: [{ items, slot, hlv }] }（1人ずつ） / { empty: true }
  * avoid は「もう使ったもの」（かぶりなしのとき避ける）。引いたものは足していく
  * lvs は1人ずつのハンデのむずかしさ（null なら使わない。levels のある項目だけ効く）
+ * ext は、ほかの項目ですでに出ている印（tag）。{ same: [印] }（全員おなじのとき）/ { per: [[1人目の印], …] }。
+ *   同じ印のものは出さない（ジャンプ禁止×ジャンプ中しか撃てない、麻雀の門前の役×必ず鳴く などを、項目をまたいでも出さない）
  */
-export function drawSection(sec, cfg, nPlayers, rng, avoid = new Set(), lvs = null) {
+export function drawSection(sec, cfg, nPlayers, rng, avoid = new Set(), lvs = null, ext = null) {
   const pool = candidates(sec, cfg);
   const useLv = !!(sec.levels && lvs && lvs.some(Boolean));
   if (!pool.length && !useLv) return { empty: true };
   const n = clampInt(cfg.count, 1, Math.min(sec.max || 1, MAX_COUNT));
   if (cfg.deal === "same") {
     if (!pool.length) return { empty: true };
-    return { same: pickN(pool, n, rng).items.map(slim) };
+    return { same: pickAround(pool, n, rng, {}, ext && ext.same).items.map(slim) };
   }
   const slots = compSlots(sec, cfg.comp, nPlayers, rng);
   // ロールが決まっている人から先に引く（自由の人が先に取って足りなくなるのを防ぐ）
@@ -223,7 +243,7 @@ export function drawSection(sec, cfg, nPlayers, rng, avoid = new Set(), lvs = nu
       sub = base;
       fell = missing = slot !== "*";
     }
-    const r = pickN(sub, n, rng, { avoid: cfg.unique ? avoid : new Set() });
+    const r = pickAround(sub, n, rng, { avoid: cfg.unique ? avoid : new Set() }, ext && ext.per && ext.per[i]);
     if (cfg.unique) {
       r.items.forEach(c => avoid.add(idOf(c)));
       if (r.dup) dup = true;
@@ -501,6 +521,26 @@ function usedIn(res, secId, members) {
   return set;
 }
 
+/**
+ * members のまわりで、もう出ている印（tag）。全員の札・その人たちのチームの札・その人たちの行。
+ * members が null なら結果の全部。skip(札か行) が true のものは数えない（引き直すとき）
+ */
+export function tagsAround(res, members = null, skip = () => false) {
+  const set = new Set();
+  const addIt = it => tagsOf(it).forEach(t => set.add(t));
+  const addCard = c => {
+    if (skip(c)) return;
+    if (c.kind === "classic") addIt(c);
+    else (c.items || []).forEach(addIt);
+  };
+  const all = members == null;
+  const mine = new Set(all ? res.each.map((_, i) => i) : members);
+  res.cards.forEach(addCard);
+  (res.teams || []).forEach(t => (all || t.members.some(i => mine.has(i))) && t.cards.forEach(addCard));
+  mine.forEach(i => res.each[i] && res.each[i].rows.forEach(r => !skip(r) && r.items.forEach(addIt)));
+  return [...set];
+}
+
 const rowOf = (sec, cell, from) => {
   const row = { kind: "sec", sec: sec.id, label: sec.label, items: cell.items };
   if (cell.slot) row.slot = cell.slot;
@@ -534,16 +574,19 @@ function fillClassic(c, game, S, rng) {
   return card;
 }
 
-/** 王道縛りを1つ足す。each があれば、その項目も targets の人たちに1人ずつ引いて下の一覧に足す */
-function addClassic(res, game, S, c, rng, targets) {
+/**
+ * 王道縛りを1つ足す。each があれば、その項目も targets の人たちに1人ずつ引いて下の一覧に足す。
+ * batch は、いっしょに引いた王道縛り（まだ結果に入っていない）。その印も見て、each の項目でぶつかるものを出さない
+ */
+function addClassic(res, game, S, c, rng, targets, batch = []) {
   const card = fillClassic(c, game, S, rng);
   card.k = ++res.seq;
-  if (c.each) addEach(res, game, S, c.each, rng, targets, card.k);
+  if (c.each) addEach(res, game, S, c.each, rng, targets, card.k, batch.filter(b => b !== c).flatMap(tagsOf));
   return card;
 }
 
 /** 項目 secId を targets の人たちに1人ずつ引く（チームがあればチームの中でかぶりなし・ロール構成） */
-function addEach(res, game, S, secId, rng, targets, from) {
+function addEach(res, game, S, secId, rng, targets, from, batchTags = []) {
   const sec = findSec(game, secId);
   if (!sec) return;
   const base = { ...(S.sec[secId] || defaultSectionCfg(sec)), deal: "each", count: 1 };
@@ -555,7 +598,8 @@ function addEach(res, game, S, secId, rng, targets, from) {
   }
   for (const grp of byTeam.values()) {
     const avoid = usedIn(res, secId, mates(res, grp[0]));
-    const out = drawSection(sec, targets.length === 1 ? { ...base, comp: 0 } : base, grp.length, rng, avoid);
+    const ext = { per: grp.map(i => [...tagsAround(res, [i]), ...batchTags]) };
+    const out = drawSection(sec, targets.length === 1 ? { ...base, comp: soloComp(sec, base.comp) } : base, grp.length, rng, avoid, null, ext);
     if (out.empty) {
       note(res, `${sec.label}の候補が0なので、引けませんでした`);
       return;
@@ -594,15 +638,17 @@ function drawClassicInto(res, game, S, rng, lvs) {
       const row = { kind: "classic", label: "縛り", items: [] };
       if (hlv) row.hlv = hlv;
       p.rows.unshift(row);
-      row.items = r.items.map(c => addClassic(res, game, S, c, rng, [i]));
+      row.items = r.items.map(c => addClassic(res, game, S, c, rng, [i], r.items));
     });
   } else if (deal === "team") {
     for (const t of res.teams) {
       if (!t.members.length) continue;
-      for (const c of pickN(pool, count, rng).items) t.cards.push(addClassic(res, game, S, c, rng, t.members));
+      const got = pickN(pool, count, rng).items;
+      for (const c of got) t.cards.push(addClassic(res, game, S, c, rng, t.members, got));
     }
   } else {
-    for (const c of pickN(pool, count, rng).items) res.cards.push(addClassic(res, game, S, c, rng, all));
+    const got = pickN(pool, count, rng).items;
+    for (const c of got) res.cards.push(addClassic(res, game, S, c, rng, all, got));
   }
 }
 
@@ -617,7 +663,7 @@ function drawCustomInto(res, game, S, rng, lvs) {
     if (deal === "same" || deal === "team") {
       const targets = deal === "same" ? [null] : res.teams.filter(t => t.members.length);
       for (const t of targets) {
-        const out = drawSection(sec, { ...cfg, deal: "same" }, 1, rng);
+        const out = drawSection(sec, { ...cfg, deal: "same" }, 1, rng, new Set(), null, { same: tagsAround(res, t ? t.members : null) });
         if (out.empty) {
           empty();
           break;
@@ -628,7 +674,8 @@ function drawCustomInto(res, game, S, rng, lvs) {
     }
     const solo = res.players.length === 1;
     for (const grp of squads(res)) {
-      const out = drawSection(sec, solo ? { ...cfg, deal: "each", comp: 0 } : { ...cfg, deal: "each" }, grp.length, rng, new Set(), lvs && grp.map(i => lvs[i]));
+      const ext = { per: grp.map(i => tagsAround(res, [i])) };
+      const out = drawSection(sec, solo ? { ...cfg, deal: "each", comp: soloComp(sec, cfg.comp) } : { ...cfg, deal: "each" }, grp.length, rng, new Set(), lvs && grp.map(i => lvs[i]), ext);
       if (out.empty) {
         empty();
         break;
@@ -686,14 +733,20 @@ export function drawPenalty(game, cfg, rng, prev = null, ctx = {}) {
   if (fixedCond) cond = { ...fixedCond, t: condText(game, fixedCond, ctx) };
   else if (conds.length) cond = pickW(notPrev(conds, prev?.cond?.t), rng);
   else cond = { t: condText(game, { t: "全員", all: true }, ctx), all: true };
-  const pen = fixedPen || pickOne(notPrev(pens, prev?.pen?.t), rng);
+  // ★「全員」に1人しかできない罰ゲーム（one: true・指示役やタンクをやる）は組ませない。
+  //   いまの縛りと同じ印（tag）の罰ゲーム（縛り「リーチ禁止」×罰「次の対局はリーチ禁止」）も出さない。どれもだめなら気にせず引く
+  const used = new Set(ctx.tags || []);
+  const fits = p => !(cond.all && p.one) && !tagsOf(p).some(t => used.has(t));
+  const okPens = pens.filter(fits);
+  const pen = fixedPen || pickOne(notPrev(okPens.length ? okPens : pens, prev?.pen?.t), rng);
   const out = { cond: slim(cond), pen: slim(pen) };
   if (cond.all) out.cond.all = true;
+  if (cond.roulette) out.cond.roulette = true;
   return out;
 }
 
-/** 結果の形から、罰ゲームの文を作るときの ctx */
-export const penCtx = res => ({ teams: !!res.teams, solo: res.players.length === 1 });
+/** 結果の形から、罰ゲームの文を作るときの ctx（tags はいま出ている縛りの印） */
+export const penCtx = res => ({ teams: !!res.teams, solo: res.players.length === 1, tags: tagsAround(res) });
 
 /**
  * 設定 S で1回引く。
@@ -766,7 +819,8 @@ export function rerollCard(game, S, res, idx, rng, ti = null) {
   const sec = findSec(game, card.sec);
   if (!sec) return false;
   const pool = candidates(sec, S.sec[card.sec] || defaultSectionCfg(sec));
-  const r = pickN(pool, card.items.length || 1, rng, { avoid: new Set(card.items.map(idOf)) });
+  const ext = tagsAround(res, ti == null ? null : targets, x => x === card);
+  const r = pickAround(pool, card.items.length || 1, rng, { avoid: new Set(card.items.map(idOf)) }, ext);
   if (!r.items.length) return false;
   card.items = r.items.map(it => slim({ ...it, dup: false }));
   return true;
@@ -792,7 +846,7 @@ export function rerollRow(game, S, res, p, r, rng) {
         if (i !== p) res.each[i].rows.filter(x => x.sec === row.sec).forEach(x => x.items.forEach(it => avoid.add(idOf(it))));
       });
     }
-    const got = pickN(pool, row.items.length || 1, rng, { avoid });
+    const got = pickAround(pool, row.items.length || 1, rng, { avoid }, tagsAround(res, [p], x => x === row));
     if (!got.items.length) return false;
     row.items = got.items.map(slim);
     return true;
@@ -804,10 +858,12 @@ export function rerollRow(game, S, res, p, r, rng) {
   res.each.forEach((q, i) => {
     if (i !== p) q.rows.filter(x => x.kind === "classic").forEach(x => x.items.forEach(c => avoid.add(c.id)));
   });
-  const got = pickN(pool, row.items.length || 1, rng, { avoid });
+  const ks = new Set(row.items.map(c => c.k));
+  const ext = tagsAround(res, [p], x => x === row || ks.has(x.from));
+  const got = pickAround(pool, row.items.length || 1, rng, { avoid }, ext);
   if (!got.items.length) return false;
   row.items.forEach(c => removeFrom(res, c.k));
-  row.items = got.items.map(c => addClassic(res, game, S, c, rng, [p]));
+  row.items = got.items.map(c => addClassic(res, game, S, c, rng, [p], got.items));
   return true;
 }
 
@@ -821,16 +877,18 @@ export function rerollPenalty(game, S, res, rng) {
 // ── 書き出し ───────────────────────────────────────────
 
 const rowValue = r => r.items.map(i => i.t).join("・");
-const cardLine = c => (c.kind === "classic" ? (c.d ? `${c.t}（${c.d}）` : c.t) : `${c.label}：${rowValue(c)}`);
+// 説明は「：」でつなぐ（説明の中にかっこがあると、かっこが二重になって読みにくい）
+const classicLine = c => (c.d ? `${c.t}：${c.d}` : c.t);
+const cardLine = c => (c.kind === "classic" ? classicLine(c) : `${c.label}：${rowValue(c)}`);
 
-/** Discord などにそのまま貼れる文 */
-export function resultText(res, gameName, siteName = "縛りガチャ") {
+/** Discord などにそのまま貼れる文（url があれば最後の行に。部屋なら招待リンク） */
+export function resultText(res, gameName, siteName = "縛りガチャ", url = "") {
   const L = [`【${siteName}｜${gameName}】`];
   const solo = res.players.length === 1;
   const lines = res.cards.map(cardLine);
   if (solo && res.each[0]) {
     for (const r of res.each[0].rows) {
-      if (r.kind === "classic") r.items.forEach(c => lines.push(c.d ? `${c.t}（${c.d}）` : c.t));
+      if (r.kind === "classic") r.items.forEach(c => lines.push(classicLine(c)));
       else lines.push(`${r.label}：${rowValue(r)}`);
     }
   }
@@ -859,6 +917,7 @@ export function resultText(res, gameName, siteName = "縛りガチャ") {
     L.push("■ 罰ゲーム");
     L.push(`${res.pen.cond?.t || "負けたら"} → ${res.pen.pen.t}${res.pen.who ? `（受ける人：${res.pen.who}）` : ""}`);
   }
+  if (url) L.push(url);
   return L.join("\n");
 }
 
@@ -955,6 +1014,7 @@ export function cleanResult(r) {
     if (pen) {
       out.pen = { cond: cond || { t: "負けたら" }, pen };
       if (r.pen.cond && r.pen.cond.all === true) out.pen.cond.all = true;
+      if (r.pen.cond && r.pen.cond.roulette === true) out.pen.cond.roulette = true;
       const who = str(r.pen.who, 20);
       if (who) out.pen.who = who;
     }
@@ -974,8 +1034,17 @@ function b64urlDecode(s) {
   return new TextDecoder().decode(bytes);
 }
 
-export function encodeResult(res) {
-  return b64urlEncode(JSON.stringify(cleanResult(res)));
+/** short: 説明文（d）を入れない（URL を短くする。Discord は1つのメッセージが2,000文字まで） */
+export function encodeResult(res, { short = false } = {}) {
+  const r = cleanResult(res);
+  if (short && r) {
+    const dropD = it => delete it.d;
+    const card = c => (c.kind === "classic" ? dropD(c) : c.items.forEach(dropD));
+    r.cards.forEach(card);
+    (r.teams || []).forEach(t => t.cards.forEach(card));
+    r.each.forEach(p => p.rows.forEach(row => row.items.forEach(dropD)));
+  }
+  return b64urlEncode(JSON.stringify(r));
 }
 
 export function decodeResult(s) {
