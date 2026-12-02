@@ -2,7 +2,7 @@
 // 機械もカプセルも CSS で描く（公式の絵は使わない・README の「絵」）。動きは style.css の「ガチャの演出」。
 // CSS のアニメは裏のタブで止まることがあるので、終わりは setTimeout で決める（かならず終わる）。タップでとばせる。
 
-import { h } from "./dom.js?v=5537235";
+import { h } from "./dom.js?v=1860096";
 
 export const GACHA_MS = 2300; // 演出の長さ（style.css の --g-dur と同じ）
 let finish = null;

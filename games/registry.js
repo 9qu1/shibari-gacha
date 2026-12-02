@@ -95,13 +95,19 @@ export const GAMES = [
     id: "apex",
     name: "Apex Legends",
     short: "APEX",
-    status: "soon",
+    status: "ready",
     teamSize: 3,
-    maxPlayers: 9,
+    maxPlayers: 9, // カスタムマッチで友だちだけの3人チームを3つまで
     maxTeams: 3,
     accent: "#da292a",
     onAccent: "#ffffff",
+    hero: "img/apex-hero.webp", // 看板の絵（Codex のオリジナル・design/raw/apex-hero-b.png が元）
+    og: "img/ogp-apex.jpg",
     owner: "Electronic Arts",
+    title: "Apex Legends 縛りルーレット｜縛りガチャ（罰ゲームつき）",
+    description:
+      "APEX の縛りをワンタップで抽選。王道の縛りも、レジェンド・武器・アビリティ・降下や物資の細かい縛りも、罰ゲームとセットで決められます。3人チームはランクで平らに分けられ、部屋を作れば結果をみんなの画面に同時に出せます。",
+    lead: "王道の縛りはボタン1つ。レジェンド・武器・アビリティ・降下や物資を細かく決めたいときは「カスタム縛り」へ。9人までのチーム分けと、みんなの画面に結果を出す部屋もあります。",
   },
 ];
 
