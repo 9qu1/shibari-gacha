@@ -1,13 +1,13 @@
 // 縛りガチャ：ゲームのページの画面
 // どのゲームでも同じ。ちがいは games/<id>.js のデータと registry.js の色・名前・人数だけ。
 
-import { GAMES, SITE } from "../games/registry.js?v=1860096";
-import * as E from "./engine.js?v=1860096";
-import * as store from "./store.js?v=1860096";
-import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=1860096";
-import { reel, runReels, skipReels } from "./reel.js?v=1860096";
-import { playGacha, skipGacha } from "./gacha.js?v=1860096";
-import { createRoomClient } from "./room.js?v=1860096";
+import { GAMES, SITE } from "../games/registry.js?v=d7ed684";
+import * as E from "./engine.js?v=d7ed684";
+import * as store from "./store.js?v=d7ed684";
+import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=d7ed684";
+import { reel, runReels, skipReels } from "./reel.js?v=d7ed684";
+import { playGacha, skipGacha } from "./gacha.js?v=d7ed684";
+import { createRoomClient } from "./room.js?v=d7ed684";
 
 const gameId = document.body.dataset.game;
 const meta = GAMES.find(g => g.id === gameId);
@@ -364,14 +364,38 @@ function renderPlayers() {
       for (let i = S.count; i < v; i++) links[i] = "";
       savePlayers();
     }
+    // 減らした行の「縛らない」は消す（また増やしたとき、新しい人がいきなり縛らない人にならないように）
+    S.bind.free = S.bind.free.filter(x => x < v);
     S.count = v;
     if (teamOn()) ensureAssign(S.team.how !== "manual");
     persist();
     renderAll();
   };
 
+  // 縛る人（2人以上のとき）: 全員 / 選ぶ / ガチャで決める。名前の右の 🔒 で、縛らない人（ガチャに入れない人）を決める
+  const bindOn = n > 1 && S.bind.how !== "all";
+  const freeSet = new Set(S.bind.free.filter(x => x < n));
+  const cand = Math.max(1, n - freeSet.size);
+  const gacha = S.bind.how === "gacha";
+
   const playerRow = i => {
     const t = on ? S.team.assign[i] : -1;
+    const nm = String(names[i] || "").trim() || `プレイヤー${i + 1}`;
+    const off = freeSet.has(i);
+    const bindBtn =
+      bindOn &&
+      h(
+        "button",
+        {
+          type: "button",
+          class: "pl-bind" + (off ? " off" : ""),
+          "aria-pressed": String(!off),
+          "aria-label": `${nm}を${gacha ? "ガチャに入れる" : "縛る"}（いま${off ? "入れない" : "入れる"}・押すと切りかえ）`,
+          title: off ? (gacha ? "ガチャに入れない" : "縛らない") : gacha ? "ガチャに入れる" : "縛る",
+          onclick: () => toggleFree(i),
+        },
+        off ? "🔓" : "🔒",
+      );
     const badge =
       on &&
       (manual
@@ -432,9 +456,48 @@ function renderPlayers() {
           `${i + 1}人目の${RW}`,
           fkOf("r", i),
         ),
-      sync && n > 1 && h("button", { type: "button", class: "pl-x", "aria-label": `${String(names[i] || "").trim() || `プレイヤー${i + 1}`}を「あそぶ人」から外す`, onclick: () => dropRow(i) }, "×"),
+      bindBtn,
+      sync && n > 1 && h("button", { type: "button", class: "pl-x", "aria-label": `${nm}を「あそぶ人」から外す`, onclick: () => dropRow(i) }, "×"),
     );
   };
+
+  const bindBox =
+    n > 1 &&
+    h(
+      "div",
+      { class: "bind-box" },
+      seg(
+        "縛る人",
+        [
+          { v: "all", label: "全員" },
+          { v: "pick", label: "選ぶ" },
+          { v: "gacha", label: "ガチャ" },
+        ],
+        S.bind.how,
+        v => {
+          S.bind.how = v;
+          persist();
+          renderPlayers();
+          renderCta();
+        },
+      ),
+      S.bind.how === "pick" && h("p", { class: "hint" }, "名前の右の 🔒 を押すと 🔓（縛らない）になります。縛らない人も、チーム分けと罰ゲームには入ります。"),
+      gacha && [
+        seg(
+          "何人を縛る",
+          range(1, cand).map(v => ({ v, label: `${v}人` })),
+          Math.min(S.bind.n, cand),
+          v => {
+            S.bind.n = v;
+            persist();
+            renderPlayers();
+            renderCta();
+          },
+          { cls: "count-seg" + (cand > 5 ? " grid5" : "") },
+        ),
+        h("p", { class: "hint" }, "引くたびに、縛られる人をガチャで決めます。🔓 にした人はガチャに入りません。縛られない人も、チーム分けと罰ゲームには入ります。"),
+      ],
+    );
 
   add(el, 
     h("div", { class: "panel-head" }, h("h2", {}, "あそぶ人"), h("span", { class: "panel-sub" }, n === 1 ? "ソロ" : on ? `${n}人・${k}チーム` : `${n}人で`)),
@@ -464,7 +527,8 @@ function renderPlayers() {
           `${RW}も入れる`,
           NOTEAM ? "ハンデに使います" : "チーム分けとハンデに使います",
         ),
-      h("div", { class: "names" + (S.rankOn && hasRanks ? " with-rank" : "") + (on ? " with-team" : "") }, range(0, n - 1).map(playerRow)),
+      h("div", { class: "names" + (S.rankOn && hasRanks ? " with-rank" : "") + (on ? " with-team" : "") + (bindOn ? " with-bind" : "") }, range(0, n - 1).map(playerRow)),
+      bindBox,
       !NOTEAM &&
       h(
         "div",
@@ -980,6 +1044,11 @@ function renderCta() {
     bits.push(!on.length ? "項目なし" : on.length <= 2 ? on.join("・") : `カスタム ${on.length}項目`);
   }
   bits.push(S.count === 1 ? "ソロ" : teamOn() ? `${S.count}人・${kTeams()}チーム` : `${S.count}人`);
+  if (S.count > 1 && S.bind.how !== "all") {
+    const cand = Math.max(1, S.count - S.bind.free.filter(x => x < S.count).length);
+    if (S.bind.how === "gacha") bits.push(`ガチャで${Math.min(S.bind.n, cand)}人を縛る`);
+    else if (cand < S.count) bits.push(`縛るのは${cand}人`);
+  }
   if (S.pen.on) bits.push("罰ゲームつき");
   const inRoom = room.seat && room.view && room.isHost();
   if (inRoom) bits.unshift("部屋に出す");
@@ -1005,14 +1074,15 @@ function poolFor(kind, secId) {
  * 人数・いまのチーム・「演出をはぶく」は、その人の画面のものを使う
  */
 function shareCfg() {
-  const { mode, rankOn, handicap, team, classic, sec, pen } = S;
-  return { mode, rankOn, handicap, team: { on: team.on, how: team.how, k: team.k }, classic, sec, pen };
+  const { mode, rankOn, handicap, team, classic, sec, pen, bind } = S;
+  // 縛る人は決め方と人数だけ（だれを外すかは、その人の画面の並びで決める）
+  return { mode, rankOn, handicap, team: { on: team.on, how: team.how, k: team.k }, classic, sec, pen, bind: { how: bind.how, n: bind.n } };
 }
 
 /** 前のホストの設定を引きつぐ（部屋でホストになったとき） */
 function adoptCfg(c) {
   const m = E.mergeSettings(E.defaultSettings(game), c);
-  S = { ...m, count: S.count, fast: S.fast, team: { ...m.team, assign: S.team.assign } };
+  S = { ...m, count: S.count, fast: S.fast, team: { ...m.team, assign: S.team.assign }, bind: { ...m.bind, free: S.bind.free } };
   persist();
 }
 
@@ -1114,12 +1184,29 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
     });
   }
 
+  // 縛る人を選んだ・ガチャで決めたとき: 縛られる人を上に出し、縛らない人には「縛りなし」
+  const free = new Set(res.free || []);
+  const bindBlock =
+    free.size > 0 &&
+    h(
+      "section",
+      { class: "r-block bind-block" },
+      h("h3", { class: "r-block-title" }, res.bindHow === "gacha" ? "🎯 縛られる人（ガチャで決定）" : "🎯 縛られる人"),
+      h(
+        "div",
+        { class: "bind-names", "data-box": "", "data-key": "bind" },
+        res.players.map((nm, i) => (free.has(i) ? null : reel(h("span", { class: "bind-name" + (isMe(i) ? " is-me" : "") }), nm, res.players))),
+      ),
+      h("p", { class: "bind-free" }, "縛りなし：" + res.players.map((nm, i) => (free.has(i) ? nm + (isMe(i) ? "（あなた）" : "") : "")).filter(Boolean).join("・")),
+    );
+
   const personBox = pi => {
     const p = res.each[pi];
     return h(
       "div",
-      { class: "person" + (isMe(pi) ? " is-me" : "") },
+      { class: "person" + (isMe(pi) ? " is-me" : "") + (free.has(pi) ? " is-free" : "") },
       h("div", { class: "p-name" }, p.name, rankOf(pi) && h("span", { class: "p-rank" }, rankOf(pi)), isMe(pi) && h("span", { class: "me-tag" }, "あなた")),
+      free.has(pi) && h("div", { class: "p-free" }, "🔓 縛りなし"),
       p.rows.map((r, j) => {
         const key = `p${pi}-${j}`;
         const btn = ro ? null : rerollBtn(`${p.name}の${r.label}を引き直す`, () => E.rerollRow(game, S, res, pi, j, Math.random), key);
@@ -1164,7 +1251,13 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
               "div",
               { class: "members" },
               t.members.map((i, j) =>
-                h("span", { class: "member" + (isMe(i) ? " is-me" : ""), "data-box": "", "data-key": `t${ti}m${j}` }, reel(h("span", { class: "m-name" }), res.players[i], res.players), rankOf(i) && h("span", { class: "m-rank" }, rankOf(i))),
+                h(
+                  "span",
+                  { class: "member" + (isMe(i) ? " is-me" : "") + (free.has(i) ? " is-free" : ""), "data-box": "", "data-key": `t${ti}m${j}` },
+                  reel(h("span", { class: "m-name" }), res.players[i], res.players),
+                  rankOf(i) && h("span", { class: "m-rank" }, rankOf(i)),
+                  free.has(i) && h("span", { class: "m-free" }, "縛りなし"),
+                ),
               ),
             ),
       );
@@ -1260,7 +1353,8 @@ function renderResult({ animate = false, animateKeys = null, animateWho = false 
       h("button", { type: "button", class: "icon-btn", "aria-label": "閉じる", onclick: closeResult }, "×"),
     ),
     res.notes.length > 0 && h("ul", { class: "notes" }, res.notes.map(n => h("li", {}, n))),
-    cards.length > 0 && h("section", { class: "r-block" }, h("h3", { class: "r-block-title" }, solo ? "縛り" : "全員の縛り"), h("div", { class: "r-cards" }, cards)),
+    bindBlock,
+    cards.length > 0 && h("section", { class: "r-block" }, h("h3", { class: "r-block-title" }, solo ? "縛り" : free.size ? "縛られる人の縛り" : "全員の縛り"), h("div", { class: "r-cards" }, cards)),
     teamBlocks,
     people && h("section", { class: "r-block" }, h("h3", { class: "r-block-title" }, "ひとりずつ"), h("div", { class: "people" }, people)),
     penBox,
@@ -1525,7 +1619,23 @@ function removeRow(i) {
   ranks.splice(i, 1);
   links.splice(i, 1);
   if (Array.isArray(S.team.assign)) S.team.assign.splice(i, 1);
+  // 縛らない人の印も、外した人の後ろを1つずつ詰める
+  S.bind.free = S.bind.free.filter(x => x !== i).map(x => (x > i ? x - 1 : x));
   S.count = Math.max(1, S.count - 1);
+}
+
+/** 名前の右の 🔒／🔓（縛る人を「選ぶ」・「ガチャ」のとき）。縛る人（ガチャに入れる人）は1人は残す */
+function toggleFree(i) {
+  const f = new Set(S.bind.free.filter(x => x < S.count));
+  if (f.has(i)) f.delete(i);
+  else {
+    if (S.count - f.size <= 1) return toast(S.bind.how === "gacha" ? "ガチャに入れる人を1人は残してね" : "縛る人を1人は残してね");
+    f.add(i);
+  }
+  S.bind.free = [...f].sort((a, b) => a - b);
+  persist();
+  renderPlayers();
+  renderCta();
 }
 
 /** ★日本語の変換中に作り直すと、打ちかけの字が消える → 変換が終わってから */
@@ -1590,6 +1700,7 @@ function syncPlayers(v) {
     ranks = list.map(m => okRank(m.rank));
     links = list.map(m => m.id);
     S.count = Math.max(1, list.length);
+    S.bind.free = []; // 並びが変わるので、縛らない人の印は消す
     if (ranks.some(Boolean)) S.rankOn = true;
     if (teamOn()) ensureAssign(S.team.how !== "manual");
     savePlayers();

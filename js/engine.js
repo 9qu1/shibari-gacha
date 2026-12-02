@@ -3,7 +3,7 @@
 // ゲームごとのちがいは games/<id>.js のデータだけ。ここはどのゲームでも同じ。
 // rng は () => 0以上1未満 の関数（テストでは種つきの乱数を渡す）。
 
-import { COMMON } from "./common.js?v=1860096";
+import { COMMON } from "./common.js?v=d7ed684";
 
 export const LEVELS = [
   { lv: 1, label: "ゆるめ" },
@@ -420,6 +420,10 @@ export function defaultSettings(game) {
     rankOn: false, // あそぶ人にランクも入れる
     handicap: false, // ランクでハンデ（1人ずつちがう縛りのとき）
     team: { on: false, how: "balance", k: 2, assign: [] }, // assign = いまのチーム（1人ずつ何番目のチームか）
+    // 縛る人（2026-12-02 ユーザー「縛りをする人を選ぶとかできる？」→「両方つくって」）
+    //   how: "all" 全員 / "pick" 選んだ人だけ / "gacha" 引くたびにガチャで n 人
+    //   free: 縛らない人（gacha のときはガチャに入れない人）の何番目か（名前と同じ順）
+    bind: { how: "all", n: 1, free: [] },
     classic: { count: 1, deal: "same", off: defaultOff(classicDef(game)), extra: [], lvOff: [] },
     sec: Object.fromEntries(game.sections.map(s => [s.id, defaultSectionCfg(s)])),
     pen: {
@@ -462,8 +466,35 @@ export function mergeSettings(def, saved) {
   out.team.k = clampInt(out.team.k, 2, MAX_TEAMS);
   if (!TEAM_HOW.includes(out.team.how)) out.team.how = "balance";
   out.team.assign = out.team.assign.filter(t => Number.isInteger(t)).slice(0, MAX_PLAYERS);
+  if (!BIND_HOW.includes(out.bind.how)) out.bind.how = "all";
+  out.bind.n = clampInt(out.bind.n, 1, MAX_PLAYERS);
+  out.bind.free = [...new Set(out.bind.free.filter(i => Number.isInteger(i) && i >= 0 && i < MAX_PLAYERS))].sort((a, b) => a - b);
   return out;
 }
+
+export const BIND_HOW = ["all", "pick", "gacha"]; // 縛る人: 全員 / 選んだ人だけ / ガチャで決める
+
+/**
+ * 縛る人を決める。{ bound: [何番目か], how }。
+ * 「選ぶ」は free に入っていない人。「ガチャ」は free に入っていない人から n 人をランダムに（引くたびに変わる）。
+ * だれも残らないときは全員。1人のときはいつも全員
+ */
+export function chooseBound(S, n, rng) {
+  const all = [...Array(n).keys()];
+  const b = S.bind || {};
+  if (n < 2 || !["pick", "gacha"].includes(b.how)) return { bound: all, how: "all" };
+  const free = new Set((b.free || []).filter(i => Number.isInteger(i) && i < n));
+  let cand = all.filter(i => !free.has(i));
+  if (!cand.length) cand = all;
+  if (b.how === "pick") return { bound: cand, how: "pick" };
+  const k = clampInt(b.n, 1, cand.length);
+  return { bound: shuffle(cand, rng).slice(0, k).sort((x, y) => x - y), how: "gacha" };
+}
+
+/** i 番目の人が「縛らない人」か（結果の free） */
+export const isFree = (res, i) => !!(res.free && res.free.includes(i));
+/** members のうち、縛る人だけ */
+const boundIn = (res, members) => members.filter(i => !isFree(res, i));
 
 // ── 引く ───────────────────────────────────────────────
 
@@ -620,7 +651,7 @@ function drawClassicInto(res, game, S, rng, lvs) {
   const def = classicDef(game);
   const count = clampInt(cfg.count, 1, MAX_COUNT);
   const pool = candidates(def, cfg);
-  const all = res.each.map((_, i) => i);
+  const all = boundIn(res, res.each.map((_, i) => i)); // 縛る人だけ（縛らない人には配らない）
   const deal = res.players.length === 1 ? "same" : dealOf(res, cfg.deal);
   const hasLv = deal === "each" && lvs && lvs.some(Boolean);
   if (!pool.length && !hasLv) {
@@ -630,6 +661,7 @@ function drawClassicInto(res, game, S, rng, lvs) {
   if (deal === "each") {
     const avoid = new Set();
     res.each.forEach((p, i) => {
+      if (isFree(res, i)) return;
       const hlv = lvs && lvs[i];
       const base = hlv ? poolForLv(def, cfg, hlv) : pool;
       const solo = base.filter(c => !c.team);
@@ -643,9 +675,10 @@ function drawClassicInto(res, game, S, rng, lvs) {
   } else if (deal === "team") {
     const shared = sharedPool(pool, res);
     for (const t of res.teams) {
-      if (!t.members.length) continue;
+      const tb = boundIn(res, t.members);
+      if (!tb.length) continue; // このチームはだれも縛らない
       const got = pickN(shared, count, rng).items;
-      for (const c of got) t.cards.push(addClassic(res, game, S, c, rng, t.members, got));
+      for (const c of got) t.cards.push(addClassic(res, game, S, c, rng, tb, got));
     }
   } else {
     const shared = sharedPool(pool, res);
@@ -659,7 +692,7 @@ function drawClassicInto(res, game, S, rng, lvs) {
  * 2人以上に同じものを配るとだれも和了れない卓になるので、1人ずつ配るとき（と1人のとき）だけ出す
  */
 function sharedPool(pool, res) {
-  if (res.players.length <= 1) return pool;
+  if (boundIn(res, res.each.map((_, i) => i)).length <= 1) return pool;
   const p = pool.filter(c => !c.eachOnly);
   return p.length ? p : pool;
 }
@@ -673,9 +706,10 @@ function drawCustomInto(res, game, S, rng, lvs) {
     const deal = dealOf(res, cfg.deal);
     const empty = () => note(res, `${sec.label}の候補が0なので、引けませんでした`);
     if (deal === "same" || deal === "team") {
-      const targets = deal === "same" ? [null] : res.teams.filter(t => t.members.length);
+      // チームごと: だれも縛らないチームには配らない
+      const targets = deal === "same" ? [null] : res.teams.filter(t => boundIn(res, t.members).length);
       for (const t of targets) {
-        const out = drawSection(sec, { ...cfg, deal: "same" }, 1, rng, new Set(), null, { same: tagsAround(res, t ? t.members : null) });
+        const out = drawSection(sec, { ...cfg, deal: "same" }, 1, rng, new Set(), null, { same: tagsAround(res, t ? boundIn(res, t.members) : null) });
         if (out.empty) {
           empty();
           break;
@@ -684,8 +718,11 @@ function drawCustomInto(res, game, S, rng, lvs) {
       }
       continue;
     }
-    const solo = res.players.length === 1;
-    for (const grp of squads(res)) {
+    // 縛る人が1人だけなら、1人のときと同じ（ロール構成は「全員〇〇」だけ効く・OW のタンク固定の二の舞にしない）
+    const solo = boundIn(res, res.each.map((_, i) => i)).length === 1;
+    for (const all of squads(res)) {
+      const grp = boundIn(res, all);
+      if (!grp.length) continue;
       const ext = { per: grp.map(i => tagsAround(res, [i])) };
       const out = drawSection(sec, solo ? { ...cfg, deal: "each", comp: soloComp(sec, cfg.comp) } : { ...cfg, deal: "each" }, grp.length, rng, new Set(), lvs && grp.map(i => lvs[i]), ext);
       if (out.empty) {
@@ -787,6 +824,14 @@ export function drawAll(game, S, players, rng, mode = S.mode) {
     note(res, "チームに分けるのは2人からです");
   }
   const lvs = S.rankOn && S.handicap ? handicapLevels(game, P) : null;
+  // 縛る人（全員でないときだけ res.free に縛らない人を入れる。チーム分けと罰ゲームには入ったまま）
+  if (mode === "classic" || mode === "custom") {
+    const b = chooseBound(S, P.length, rng);
+    if (b.bound.length < P.length) {
+      res.free = P.map((_, i) => i).filter(i => !b.bound.includes(i));
+      res.bindHow = b.how;
+    }
+  }
   if (mode === "classic") drawClassicInto(res, game, S, rng, lvs);
   else if (mode === "custom") drawCustomInto(res, game, S, rng, lvs);
   if (mode === "penalty" || (mode !== "teams" && S.pen.on)) {
@@ -823,7 +868,7 @@ export function rerollCard(game, S, res, idx, rng, ti = null) {
   const list = ti == null ? res.cards : res.teams && res.teams[ti] && res.teams[ti].cards;
   const card = list && list[idx];
   if (!card) return false;
-  const targets = ti == null ? res.each.map((_, i) => i) : res.teams[ti].members;
+  const targets = boundIn(res, ti == null ? res.each.map((_, i) => i) : res.teams[ti].members);
   if (card.kind === "classic") {
     const pool = sharedPool(candidates(classicDef(game), S.classic), res);
     const others = list.filter((c, i) => i !== idx && c.kind === "classic");
@@ -915,13 +960,17 @@ export function resultText(res, gameName, siteName = "縛りガチャ", url = ""
       else lines.push(`${r.label}：${rowValue(r)}`);
     }
   }
+  // 縛る人を選んだ・ガチャで決めたときは、だれが縛られるかを先に書く
+  const free = new Set(res.free || []);
+  if (free.size) L.push(`■ 縛られる人${res.bindHow === "gacha" ? "（ガチャで決定）" : ""}：${res.players.filter((_, i) => !free.has(i)).join("・")}`);
   if (lines.length) {
-    L.push(solo ? "■ 縛り" : "■ 全員の縛り");
+    L.push(solo ? "■ 縛り" : free.size ? "■ 縛られる人の縛り" : "■ 全員の縛り");
     lines.forEach(l => L.push("・" + l));
   }
   const personLine = i => {
     const p = res.each[i];
     const nm = p.name + (res.ranks && res.ranks[i] ? `（${res.ranks[i]}）` : "");
+    if (free.has(i)) return `・${nm}：縛りなし`;
     const parts = p.rows
       .map(r => (r.kind === "classic" ? r.items.filter(keep).map(c => c.t).join("・") : `${r.label} ${rowValue(r)}`))
       .filter(Boolean);
@@ -1045,6 +1094,14 @@ export function cleanResult(r) {
       if (r.pen.cond && r.pen.cond.roulette === true) out.pen.cond.roulette = true;
       const who = str(r.pen.who, 20);
       if (who) out.pen.who = who;
+    }
+  }
+  // 縛らない人（縛る人を選んだ・ガチャで決めたとき）。全員が縛らない形は捨てる
+  if (Array.isArray(r.free)) {
+    const free = [...new Set(r.free.filter(i => Number.isInteger(i) && i >= 0 && i < players.length))].sort((a, b) => a - b);
+    if (free.length && free.length < players.length) {
+      out.free = free;
+      if (r.bindHow === "pick" || r.bindHow === "gacha") out.bindHow = r.bindHow;
     }
   }
   return out;

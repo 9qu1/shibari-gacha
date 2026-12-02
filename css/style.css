@@ -1397,3 +1397,32 @@ body.guest .foot-reset { display: none; }
 @media (max-width: 360px) {
   .pen-head-art { display: none; }
 }
+
+/* ── 縛る人（2026-12-02「縛りをする人を選ぶ」） ── */
+.names.with-bind:not(.with-rank) { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } /* 🔒 と × が並ぶので、スマホでは1列（名前が「プレイヤ」で切れないように） */
+.pl-bind {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  font-size: 15px;
+  line-height: 1;
+}
+.pl-bind.off { border-color: var(--line2); background: transparent; opacity: 0.6; }
+.bind-box { margin-top: 12px; }
+.bind-names { display: flex; flex-wrap: wrap; gap: 8px; }
+.bind-name {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  font-size: 18px;
+  font-weight: 900;
+}
+.bind-name.is-me { outline: 2px solid var(--hazard); outline-offset: 2px; }
+.bind-free { margin: 8px 0 0; font-size: 13px; color: var(--dim); }
+.person.is-free, .member.is-free { opacity: 0.62; }
+.p-free { margin-top: 6px; font-size: 13px; font-weight: 800; color: var(--dim); }
+.m-free { margin-left: 6px; font-size: 11px; font-weight: 700; color: var(--dim); }
