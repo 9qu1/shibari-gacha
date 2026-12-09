@@ -1,13 +1,13 @@
 // 縛りガチャ：ゲームのページの画面
 // どのゲームでも同じ。ちがいは games/<id>.js のデータと registry.js の色・名前・人数だけ。
 
-import { GAMES, SITE } from "../games/registry.js?v=d7ed684";
-import * as E from "./engine.js?v=d7ed684";
-import * as store from "./store.js?v=d7ed684";
-import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=d7ed684";
-import { reel, runReels, skipReels } from "./reel.js?v=d7ed684";
-import { playGacha, skipGacha } from "./gacha.js?v=d7ed684";
-import { createRoomClient } from "./room.js?v=d7ed684";
+import { GAMES, SITE } from "../games/registry.js?v=5245646";
+import * as E from "./engine.js?v=5245646";
+import * as store from "./store.js?v=5245646";
+import { h, $, $$, add, clear, toast, copyText } from "./dom.js?v=5245646";
+import { reel, runReels, skipReels } from "./reel.js?v=5245646";
+import { playGacha, skipGacha } from "./gacha.js?v=5245646";
+import { createRoomClient } from "./room.js?v=5245646";
 
 const gameId = document.body.dataset.game;
 const meta = GAMES.find(g => g.id === gameId);
@@ -1493,6 +1493,7 @@ function doDraw(mode = S.mode) {
     toast(res.notes[0] || "引けるものがありません");
     return;
   }
+  window.kazoe?.("play"); // 遊ばれた回数
   if (res.teams) {
     S.team.assign = E.assignOf(res);
     teamDirty = false;
